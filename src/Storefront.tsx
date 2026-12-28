@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo, useCallback } from 'react';
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { products as localProducts } from './data/products';
 import type { Product } from './data/products';
-import { collection, getDocs, doc, setDoc, increment, getDoc } from 'firebase/firestore';
+import { collection, doc, setDoc, increment, getDoc, onSnapshot } from 'firebase/firestore';
 import { db } from './firebase';
 import { generatePixPayload } from './utils/generatePix';
 import { QRCodeSVG } from 'qrcode.react';
@@ -11,8 +11,6 @@ import {
   ShoppingBag,
   Search,
   X,
-  Sparkles,
-  Flame,
   ShieldCheck,
   CreditCard,
   MessageCircle,
@@ -23,7 +21,10 @@ import {
   Minus,
   Check,
   Tag,
-  ArrowLeft,
+  ArrowRight,
+  MapPin,
+  Clock,
+  Store,
   Truck
 } from 'lucide-react';
 
@@ -77,8 +78,8 @@ const getDiscountPercent = (product: Product) => {
 export default function Storefront() {
   const { productId } = useParams<{ productId?: string }>();
   const navigate = useNavigate();
+  const catalogRef = useRef<HTMLElement | null>(null);
 
-  // Persistência segura do carrinho
   const [cart, setCart] = useState<CartItem[]>(() => {
     try {
       const saved = localStorage.getItem(CART_STORAGE_KEY);
@@ -97,19 +98,26 @@ export default function Storefront() {
     }
   });
 
+  const [deliveryType, setDeliveryType] = useState<'entrega' | 'retirada'>('entrega');
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
   const [storeProducts, setStoreProducts] = useState<Product[]>(localProducts);
   const [loading, setLoading] = useState(true);
+  const [isSyncedLive, setIsSyncedLive] = useState(false);
+
+  // Configurações da loja física + pagamento
   const [pixKey, setPixKey] = useState('');
+  const [whatsappNumber, setWhatsappNumber] = useState('5575988071066');
+  const [storeAddress, setStoreAddress] = useState('Loja Física May Cosméticos — Retirada disponível no balcão');
+  const [storeHours, setStoreHours] = useState('Seg a Sáb • 09h às 19h');
+
   const [pixPayload, setPixPayload] = useState('');
   const [pixCopied, setPixCopied] = useState(false);
   const [pixOrderCreated, setPixOrderCreated] = useState(false);
   const [checkoutMode, setCheckoutMode] = useState<'cart' | 'customer' | 'pix'>('cart');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'pix' | 'cartao' | 'whatsapp' | null>(null);
-  const [whatsappNumber, setWhatsappNumber] = useState('5575988071066');
 
-  // Filtros e busca
+  // Filtros
   const [showPromosOnly, setShowPromosOnly] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState<string>('Todos');
   const [sortOrder, setSortOrder] = useState<'destaques' | 'nome_asc' | 'nome_desc' | 'preco_asc' | 'preco_desc'>('destaques');
@@ -119,12 +127,12 @@ export default function Storefront() {
   const [selectedProductDetails, setSelectedProductDetails] = useState<Product | null>(null);
   const [modalQty, setModalQty] = useState(1);
 
-  // Cupom de desconto real
+  // Cupom
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
   const [couponLoading, setCouponLoading] = useState(false);
 
-  // Toast feedback
+  // Toast
   const [toast, setToast] = useState<ToastState | null>(null);
 
   const showToast = useCallback((nextToast: ToastState) => {
@@ -133,11 +141,10 @@ export default function Storefront() {
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), 3500);
+    const timer = setTimeout(() => setToast(null), 3400);
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Persistir carrinho e cliente
   useEffect(() => {
     try {
       localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
@@ -154,7 +161,7 @@ export default function Storefront() {
     }
   }, [customerInfo]);
 
-  // Lock de scroll e tecla Esc para modais/drawer
+  // Lock scroll + Esc
   useEffect(() => {
     const isModalOpen = isCartOpen || Boolean(selectedProductDetails);
     document.body.style.overflow = isModalOpen ? 'hidden' : '';
@@ -177,56 +184,66 @@ export default function Storefront() {
     };
   }, [isCartOpen, selectedProductDetails, productId, navigate]);
 
-  // Carregar produtos, configurações e registrar visita
+  // SINCRONIZAÇÃO EM TEMPO REAL DO ESTOQUE (Loja Física <-> Site)
   useEffect(() => {
-    const fetchProducts = async () => {
-      try {
-        const querySnapshot = await getDocs(collection(db, 'products'));
+    const unsubProducts = onSnapshot(
+      collection(db, 'products'),
+      (snapshot) => {
         const items: Product[] = [];
-        querySnapshot.forEach((d) => {
-          items.push({ id: d.id, ...d.data() } as Product);
-        });
+        snapshot.forEach((d) => items.push({ id: d.id, ...d.data() } as Product));
         if (items.length > 0) {
           setStoreProducts(items);
+          setIsSyncedLive(true);
+
+          // Mantém itens do carrinho e modal sincronizados com o estoque real
+          const mapById = new Map(items.map((p) => [p.id, p]));
+          setCart((prev) =>
+            prev
+              .map((ci) => {
+                const live = mapById.get(ci.product.id);
+                if (!live) return ci;
+                const maxStock = live.stock !== undefined ? Math.max(0, live.stock) : ci.quantity;
+                return { product: live, quantity: Math.min(ci.quantity, maxStock) };
+              })
+              .filter((ci) => ci.quantity > 0)
+          );
+          setSelectedProductDetails((prev) => (prev ? mapById.get(prev.id) || prev : null));
         }
-      } catch {
-        console.warn('Usando catálogo local de fallback.');
-      } finally {
+        setLoading(false);
+      },
+      () => {
         setLoading(false);
       }
-    };
+    );
 
-    const fetchSettings = async () => {
-      try {
-        const docSnap = await getDoc(doc(db, 'settings', 'store'));
+    const unsubSettings = onSnapshot(
+      doc(db, 'settings', 'store'),
+      (docSnap) => {
         if (docSnap.exists()) {
           const data = docSnap.data();
           setPixKey(data.pixKey || '');
           if (data.whatsapp) setWhatsappNumber(data.whatsapp);
+          if (data.storeAddress) setStoreAddress(data.storeAddress);
+          if (data.storeHours) setStoreHours(data.storeHours);
         }
-      } catch {
-        // Silencioso
-      }
-    };
+      },
+      () => {}
+    );
 
-    const trackVisit = async () => {
-      if (!localStorage.getItem('may_cosmeticos_visited')) {
-        try {
-          const analyticsRef = doc(db, 'analytics', 'visits');
-          await setDoc(analyticsRef, { count: increment(1) }, { merge: true });
-          localStorage.setItem('may_cosmeticos_visited', 'true');
-        } catch {
-          // Silencioso
-        }
-      }
-    };
+    // Track visit
+    if (!localStorage.getItem('may_cosmeticos_visited')) {
+      setDoc(doc(db, 'analytics', 'visits'), { count: increment(1) }, { merge: true })
+        .then(() => localStorage.setItem('may_cosmeticos_visited', 'true'))
+        .catch(() => {});
+    }
 
-    fetchProducts();
-    fetchSettings();
-    trackVisit();
+    return () => {
+      unsubProducts();
+      unsubSettings();
+    };
   }, []);
 
-  // Deep Link /produto/:productId
+  // Deep link /produto/:productId
   useEffect(() => {
     if (!productId || storeProducts.length === 0) return;
     const found = storeProducts.find((p) => p.id === productId);
@@ -247,7 +264,7 @@ export default function Storefront() {
     if (productId) navigate('/', { replace: true });
   };
 
-  const addToCart = (product: Product, qtyToAdd: number = 1) => {
+  const addToCart = (product: Product, qtyToAdd = 1) => {
     if (product.stock !== undefined && product.stock <= 0) {
       showToast({ message: 'Este produto está esgotado no momento.', type: 'error' });
       return;
@@ -274,13 +291,13 @@ export default function Storefront() {
 
     if (limitReached) {
       showToast({
-        message: `Temos apenas ${product.stock} unidade(s) disponível(is) deste item.`,
+        message: `Disponível em estoque: ${product.stock} unidade(s).`,
         type: 'error'
       });
     } else {
       setPixOrderCreated(false);
       showToast({
-        message: `"${product.name}" adicionado à sacola!`,
+        message: `${product.name} adicionado à sacola`,
         actionLabel: 'Ver sacola',
         onAction: () => {
           setCheckoutMode('cart');
@@ -299,21 +316,13 @@ export default function Storefront() {
     setCart((prev) => {
       const target = prev.find((item) => item.product.id === id);
       if (!target) return prev;
-
       const nextQty = target.quantity + delta;
-      if (nextQty <= 0) {
-        return prev.filter((item) => item.product.id !== id);
-      }
+      if (nextQty <= 0) return prev.filter((item) => item.product.id !== id);
       if (delta > 0 && target.product.stock !== undefined && nextQty > target.product.stock) {
-        showToast({
-          message: `Limite de estoque atingido (${target.product.stock} un.).`,
-          type: 'error'
-        });
+        showToast({ message: `Limite de estoque atingido (${target.product.stock} un.).`, type: 'error' });
         return prev;
       }
-      return prev.map((item) =>
-        item.product.id === id ? { ...item, quantity: nextQty } : item
-      );
+      return prev.map((item) => (item.product.id === id ? { ...item, quantity: nextQty } : item));
     });
     setPixOrderCreated(false);
   };
@@ -340,7 +349,6 @@ export default function Storefront() {
     [cart]
   );
 
-  // Categorias dinâmicas
   const categories = useMemo(() => {
     const set = new Set<string>();
     storeProducts.forEach((p) => {
@@ -349,31 +357,22 @@ export default function Storefront() {
     return ['Todos', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
   }, [storeProducts]);
 
-  const promoProducts = useMemo(
-    () => storeProducts.filter((p) => p.isPromotion),
-    [storeProducts]
-  );
+  const promoProducts = useMemo(() => storeProducts.filter((p) => p.isPromotion), [storeProducts]);
 
-  // Filtro e ordenação memoizados (busca tolerante a acentos)
   const displayProducts = useMemo(() => {
     const base = showPromosOnly ? promoProducts : storeProducts;
     const query = normalizeText(searchTerm.trim());
 
     const filtered = base.filter((p) => {
-      if (selectedCategory !== 'Todos' && (p.category || '').trim() !== selectedCategory) {
-        return false;
-      }
+      if (selectedCategory !== 'Todos' && (p.category || '').trim() !== selectedCategory) return false;
       if (!query) return true;
-      const haystack = normalizeText(
-        `${p.name} ${p.description || ''} ${p.category || ''} ${p.brand || ''}`
-      );
+      const haystack = normalizeText(`${p.name} ${p.description || ''} ${p.category || ''} ${p.brand || ''}`);
       return haystack.includes(query);
     });
 
     return [...filtered].sort((a, b) => {
       const priceA = getEffectivePrice(a);
       const priceB = getEffectivePrice(b);
-
       if (sortOrder === 'destaques') {
         if (a.isFeatured && !b.isFeatured) return -1;
         if (!a.isFeatured && b.isFeatured) return 1;
@@ -389,7 +388,6 @@ export default function Storefront() {
     });
   }, [showPromosOnly, promoProducts, storeProducts, searchTerm, selectedCategory, sortOrder]);
 
-  // Cross-sell: 2 produtos disponíveis que ainda não estão no carrinho
   const crossSellProducts = useMemo(() => {
     const inCartIds = new Set(cart.map((c) => c.product.id));
     return storeProducts
@@ -398,7 +396,6 @@ export default function Storefront() {
       .slice(0, 2);
   }, [storeProducts, cart]);
 
-  // Aplicar Cupom Real
   const handleApplyCoupon = async () => {
     const code = couponInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (!code) return;
@@ -415,18 +412,15 @@ export default function Storefront() {
         return;
       }
       if (data.expiresAt && new Date(data.expiresAt).getTime() < Date.now()) {
-        showToast({ message: 'Este cupom já expirou.', type: 'error' });
+        showToast({ message: 'Este cupom expirou.', type: 'error' });
         return;
       }
       if (data.maxUses && (data.usedCount || 0) >= data.maxUses) {
-        showToast({ message: 'Limite de usos deste cupom atingido.', type: 'error' });
+        showToast({ message: 'Limite de usos atingido.', type: 'error' });
         return;
       }
       if (data.minOrder && cartSubtotal < Number(data.minOrder)) {
-        showToast({
-          message: `Pedido mínimo de R$ ${Number(data.minOrder).toFixed(2)} para este cupom.`,
-          type: 'error'
-        });
+        showToast({ message: `Pedido mínimo de R$ ${Number(data.minOrder).toFixed(2)}.`, type: 'error' });
         return;
       }
       setAppliedCoupon({
@@ -436,7 +430,7 @@ export default function Storefront() {
         minOrder: data.minOrder ? Number(data.minOrder) : undefined
       });
       setCouponInput('');
-      showToast({ message: `Cupom ${code} aplicado com sucesso!` });
+      showToast({ message: `Cupom ${code} aplicado` });
     } catch {
       showToast({ message: 'Erro ao validar cupom.', type: 'error' });
     } finally {
@@ -444,21 +438,20 @@ export default function Storefront() {
     }
   };
 
-  // Compartilhar produto (Deep Link)
   const handleShareProduct = async (product: Product) => {
     const url = `${window.location.origin}/produto/${product.id}`;
-    const text = `Olha esse produto incrível na May Cosméticos: ${product.name} por R$ ${getEffectivePrice(product).toFixed(2)}!`;
+    const text = `${product.name} — R$ ${getEffectivePrice(product).toFixed(2)} na May Cosméticos`;
     if (navigator.share) {
       try {
         await navigator.share({ title: `${product.name} | May Cosméticos`, text, url });
         return;
       } catch {
-        // Usuário cancelou
+        // Cancelado
       }
     }
     try {
       await navigator.clipboard.writeText(url);
-      showToast({ message: 'Link do produto copiado!' });
+      showToast({ message: 'Link copiado para a área de transferência' });
     } catch {
       showToast({ message: 'Não foi possível copiar o link.', type: 'error' });
     }
@@ -496,17 +489,17 @@ export default function Storefront() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           method: apiMethod,
-          customerInfo,
+          deliveryType,
+          customerInfo: {
+            ...customerInfo,
+            address: deliveryType === 'retirada' ? `Retirada na Loja Física (${storeAddress})` : customerInfo.address
+          },
           couponCode: appliedCoupon?.code || null,
-          items: cart.map((item) => ({
-            id: item.product.id,
-            quantity: item.quantity
-          }))
+          items: cart.map((item) => ({ id: item.product.id, quantity: item.quantity }))
         })
       });
 
       const data = await response.json();
-
       if (!response.ok) {
         showToast({ message: data.error || 'Erro ao iniciar pedido.', type: 'error' });
         return;
@@ -536,7 +529,7 @@ export default function Storefront() {
         handleWhatsAppOrder(false);
       }
     } catch {
-      showToast({ message: 'Erro de conexão ao processar pedido. Tente novamente.', type: 'error' });
+      showToast({ message: 'Erro de conexão. Tente novamente.', type: 'error' });
     } finally {
       setIsCheckoutLoading(false);
     }
@@ -546,8 +539,8 @@ export default function Storefront() {
     if (cart.length === 0) return;
 
     let message = paidViaPix
-      ? 'Olá May Cosméticos! Acabei de realizar um pagamento via PIX. Segue meu pedido (enviarei o comprovante em seguida):\n\n'
-      : 'Olá May Cosméticos! Gostaria de finalizar o seguinte pedido:\n\n';
+      ? 'Olá May Cosméticos, acabei de realizar o pagamento via PIX. Segue o resumo do meu pedido:\n\n'
+      : 'Olá May Cosméticos, gostaria de finalizar o meu pedido:\n\n';
 
     cart.forEach((item) => {
       const price = getEffectivePrice(item.product);
@@ -555,21 +548,23 @@ export default function Storefront() {
     });
 
     if (appliedCoupon && couponDiscount > 0) {
-      message += `\nCupom: *${appliedCoupon.code}* (-R$ ${couponDiscount.toFixed(2)})`;
+      message += `\nCupom: ${appliedCoupon.code} (-R$ ${couponDiscount.toFixed(2)})`;
     }
-    message += `\n*Total: R$ ${cartTotal.toFixed(2)}*\n\n`;
+    message += `\nTotal: R$ ${cartTotal.toFixed(2)}\n`;
+    message += `Modalidade: ${deliveryType === 'retirada' ? 'Retirar na Loja Física' : 'Entrega'}\n\n`;
     message += `Nome: ${customerInfo.name}\nWhatsApp: ${customerInfo.phone}`;
-    if (customerInfo.address) message += `\nEndereço: ${customerInfo.address}`;
+    if (deliveryType === 'entrega' && customerInfo.address) {
+      message += `\nEndereço: ${customerInfo.address}`;
+    }
 
-    const url = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
-    window.open(url, '_blank', 'noopener,noreferrer');
+    window.open(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`, '_blank', 'noopener,noreferrer');
 
     setCart([]);
     setAppliedCoupon(null);
     setPixOrderCreated(false);
     setIsCartOpen(false);
     setCheckoutMode('cart');
-    showToast({ message: 'Pedido enviado para o WhatsApp!' });
+    showToast({ message: 'Pedido enviado para o WhatsApp' });
   };
 
   const renderProductCard = (product: Product, index: number) => {
@@ -587,38 +582,35 @@ export default function Storefront() {
           aria-label={`Ver detalhes de ${product.name}`}
         >
           {product.isPromotion && discountPct > 0 ? (
-            <span className="card-badge promo">-{discountPct}% OFF</span>
+            <span className="card-badge promo">-{discountPct}%</span>
           ) : product.isPromotion ? (
-            <span className="card-badge promo">OFERTA</span>
+            <span className="card-badge promo">Oferta</span>
           ) : product.isFeatured ? (
-            <span className="card-badge featured">★ DESTAQUE</span>
+            <span className="card-badge featured">Destaque</span>
           ) : null}
 
           {isLowStock && (
-            <span className="card-stock-pill">
-              Últimas {product.stock} un.
-            </span>
+            <span className="card-stock-pill">Restam {product.stock} un.</span>
           )}
 
           <img
             src={product.image || FALLBACK_IMAGE}
             alt={product.name}
-            width={300}
-            height={300}
+            width={320}
+            height={400}
             loading={index < 4 ? 'eager' : 'lazy'}
             decoding="async"
             onError={(e) => {
-              const target = e.currentTarget;
-              if (!target.src.endsWith(FALLBACK_IMAGE)) {
-                target.src = FALLBACK_IMAGE;
-              }
+              if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) e.currentTarget.src = FALLBACK_IMAGE;
             }}
           />
         </button>
 
         <div className="product-info">
-          {product.category && (
-            <span className="product-category-tag">{product.category}</span>
+          {(product.category || product.brand) && (
+            <span className="product-category-tag">
+              {product.brand || product.category}
+            </span>
           )}
           <button
             type="button"
@@ -645,13 +637,7 @@ export default function Storefront() {
             disabled={isOutOfStock}
             onClick={() => addToCart(product)}
           >
-            {isOutOfStock ? (
-              'Esgotado'
-            ) : (
-              <>
-                <ShoppingBag size={16} /> Adicionar
-              </>
-            )}
+            {isOutOfStock ? 'Indisponível' : 'Adicionar à sacola'}
           </button>
         </div>
       </article>
@@ -660,7 +646,6 @@ export default function Storefront() {
 
   return (
     <div className="storefront-container">
-      {/* TOAST FEEDBACK */}
       {toast && (
         <div className="toast-container" role="status" aria-live="polite">
           <div className={`toast-pill ${toast.type === 'error' ? 'error' : ''}`}>
@@ -681,6 +666,15 @@ export default function Storefront() {
         </div>
       )}
 
+      {/* ANNOUNCEMENT BAR */}
+      <div className="announcement-bar">
+        <span>Retirada grátis na loja física</span>
+        <span className="announcement-sep">|</span>
+        <span>Estoque sincronizado em tempo real</span>
+        <span className="announcement-sep">|</span>
+        <span>Pix e Cartão</span>
+      </div>
+
       {/* HEADER */}
       <header className="header">
         <div className="header-content">
@@ -695,13 +689,7 @@ export default function Storefront() {
               navigate('/');
             }}
           >
-            <img
-              src="/logo.jpeg"
-              alt="Logo May Cosméticos"
-              width={52}
-              height={52}
-              className="header-logo-image"
-            />
+            <img src="/logo.jpeg" alt="May Cosméticos" width={44} height={44} className="header-logo-image" />
             <div>
               <div className="header-brand-name">May Cosméticos</div>
               <div className="header-subtitle">Beleza &amp; Bem-Estar</div>
@@ -713,15 +701,15 @@ export default function Storefront() {
               href="https://www.instagram.com/maycosmeticossouza?igsh=aWVrbm9hNXV6dTBt"
               target="_blank"
               rel="noopener noreferrer"
-              className="instagram-pill"
+              className="header-link-btn"
               aria-label="Instagram May Cosméticos"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
                 <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
                 <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
               </svg>
-              <span>@maycosmeticossouza</span>
+              <span>Instagram</span>
             </a>
 
             <button
@@ -733,8 +721,9 @@ export default function Storefront() {
               }}
               aria-label={`Abrir sacola com ${cartItemCount} itens`}
             >
-              <ShoppingBag size={20} />
-              {cartItemCount > 0 && <span className="cart-badge">{cartItemCount}</span>}
+              <ShoppingBag size={17} strokeWidth={1.8} />
+              <span>Sacola</span>
+              {cartItemCount > 0 && <span className="cart-count-pill">{cartItemCount}</span>}
             </button>
           </div>
         </div>
@@ -742,81 +731,89 @@ export default function Storefront() {
 
       {/* MAIN */}
       <main className="main-content">
-        <section className="hero-banner">
-          <div className="hero-eyebrow">
-            <Sparkles size={14} /> Curadoria Exclusiva de Beleza
+        {/* HERO EDITORIAL + LOJA FÍSICA */}
+        <section className="hero-editorial">
+          <div className="hero-editorial-copy">
+            <div className="hero-kicker">
+              <span className="live-dot" />
+              {isSyncedLive ? 'Catálogo sincronizado com a loja física' : 'Curadoria de Beleza & Skincare'}
+            </div>
+            <h1 className="hero-title">Floresça a sua melhor versão</h1>
+            <p className="hero-desc">
+              Cosméticos originais, skincare e perfumaria selecionados para a sua rotina. Compre online e receba em casa ou retire gratuitamente na nossa loja física.
+            </p>
+            <div className="hero-cta-row">
+              <button
+                type="button"
+                className="btn-primary-editorial"
+                onClick={() => catalogRef.current?.scrollIntoView({ behavior: 'smooth' })}
+              >
+                Explorar catálogo <ArrowRight size={16} />
+              </button>
+              {promoProducts.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-secondary-editorial"
+                  onClick={() => {
+                    setShowPromosOnly(true);
+                    setSelectedCategory('Todos');
+                    catalogRef.current?.scrollIntoView({ behavior: 'smooth' });
+                  }}
+                >
+                  Ofertas da semana ({promoProducts.length})
+                </button>
+              )}
+            </div>
           </div>
-          <h1 className="slogan">Floresça a sua melhor versão</h1>
-          <p className="hero-subtitle">
-            Cosméticos originais, skincare e perfumaria selecionados para a sua rotina de autocuidado. Compre online com Pix, Cartão ou direto pelo WhatsApp.
-          </p>
-          <div className="hero-trust-row">
-            <span className="hero-trust-item"><QrCode size={15} /> Pix Instantâneo</span>
-            <span className="hero-trust-item"><CreditCard size={15} /> Cartão Seguro</span>
-            <span className="hero-trust-item"><Truck size={15} /> Entrega Rápida</span>
-            <span className="hero-trust-item"><ShieldCheck size={15} /> Produtos Originais</span>
+
+          <div className="hero-store-card">
+            <div>
+              <div style={{ fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--accent-bronze)', marginBottom: '6px' }}>
+                Loja Física &amp; Retirada
+              </div>
+              <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.55rem', fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.2 }}>
+                Visite nosso espaço ou retire seu pedido grátis
+              </h2>
+            </div>
+
+            <div className="hero-store-meta">
+              <div className="hero-store-meta-item">
+                <MapPin size={17} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--ink-primary)' }} />
+                <div>
+                  <strong>Endereço</strong>
+                  <span>{storeAddress}</span>
+                </div>
+              </div>
+              <div className="hero-store-meta-item">
+                <Clock size={17} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--ink-primary)' }} />
+                <div>
+                  <strong>Funcionamento</strong>
+                  <span>{storeHours}</span>
+                </div>
+              </div>
+              <div className="hero-store-meta-item">
+                <ShieldCheck size={17} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--ink-primary)' }} />
+                <div>
+                  <strong>Compra segura</strong>
+                  <span>Produtos originais com pagamento via Pix, Cartão ou WhatsApp</span>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
-        {/* BANNER DE OFERTAS */}
-        {!showPromosOnly && promoProducts.length > 0 && (
-          <section className="promo-hero-banner" aria-label="Ofertas Relâmpago">
-            <div>
-              <h2>Ofertas Especiais da Semana</h2>
-              <p>{promoProducts.length} cosmético(s) selecionado(s) com descontos exclusivos por tempo limitado.</p>
-            </div>
-            <button
-              type="button"
-              className="promo-hero-btn"
-              onClick={() => {
-                setShowPromosOnly(true);
-                setSelectedCategory('Todos');
-              }}
-            >
-              Ver Ofertas ({promoProducts.length})
-            </button>
-          </section>
-        )}
-
-        {showPromosOnly && (
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '1.25rem' }}>
-            <h2 style={{ fontFamily: 'var(--font-heading)', color: 'var(--color-berry)', margin: 0, display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <Flame size={22} /> Ofertas Especiais
-            </h2>
-            <button
-              type="button"
-              onClick={() => setShowPromosOnly(false)}
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px',
-                minHeight: '42px',
-                padding: '0 18px',
-                borderRadius: '999px',
-                border: 'none',
-                background: 'var(--color-espresso)',
-                color: '#fff',
-                fontWeight: 700,
-                cursor: 'pointer'
-              }}
-            >
-              <ArrowLeft size={16} /> Ver Todos os Produtos
-            </button>
-          </div>
-        )}
-
-        {/* BUSCA, ORDENAÇÃO E CHIPS DE CATEGORIAS */}
-        <section className="filter-toolbar" aria-label="Busca e filtros">
+        {/* BUSCA, CATEGORIAS E ORDENAÇÃO */}
+        <section ref={catalogRef} className="filter-toolbar" aria-label="Busca e filtros">
           <div className="search-sort-row">
             <div className="search-box">
-              <Search size={18} className="search-icon" />
+              <Search size={17} strokeWidth={1.75} className="search-icon" />
               <label htmlFor="store-search" style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden' }}>
                 Buscar cosmético
               </label>
               <input
                 id="store-search"
                 type="search"
-                placeholder="Buscar por nome, marca ou benefício..."
+                placeholder="Buscar por produto, marca ou benefício..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -827,7 +824,7 @@ export default function Storefront() {
                   onClick={() => setSearchTerm('')}
                   aria-label="Limpar busca"
                 >
-                  <X size={16} />
+                  <X size={15} />
                 </button>
               )}
             </div>
@@ -841,11 +838,11 @@ export default function Storefront() {
               value={sortOrder}
               onChange={(e) => setSortOrder(e.target.value as typeof sortOrder)}
             >
-              <option value="destaques">★ Em Destaque</option>
-              <option value="preco_asc">Menor Preço</option>
-              <option value="preco_desc">Maior Preço</option>
-              <option value="nome_asc">A – Z</option>
-              <option value="nome_desc">Z – A</option>
+              <option value="destaques">Ordenar: Destaques</option>
+              <option value="preco_asc">Menor preço</option>
+              <option value="preco_desc">Maior preço</option>
+              <option value="nome_asc">Nome (A–Z)</option>
+              <option value="nome_desc">Nome (Z–A)</option>
             </select>
           </div>
 
@@ -859,7 +856,7 @@ export default function Storefront() {
                   setSelectedCategory('Todos');
                 }}
               >
-                <Flame size={14} /> Ofertas ({promoProducts.length})
+                Ofertas ({promoProducts.length})
               </button>
             )}
             {categories.map((cat) => (
@@ -878,51 +875,51 @@ export default function Storefront() {
           </div>
 
           {!loading && (
-            <p style={{ fontSize: '0.82rem', color: 'var(--color-text-light)', margin: 0 }}>
-              Exibindo <strong>{displayProducts.length}</strong> produto(s)
-              {searchTerm ? ` para "${searchTerm}"` : ''}
-            </p>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+              <span>
+                {displayProducts.length} {displayProducts.length === 1 ? 'produto' : 'produtos'}
+                {searchTerm ? ` encontrados para "${searchTerm}"` : ''}
+              </span>
+              {showPromosOnly && (
+                <button
+                  type="button"
+                  onClick={() => setShowPromosOnly(false)}
+                  style={{ background: 'none', border: 'none', color: 'var(--ink-primary)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline', fontSize: '0.8rem' }}
+                >
+                  Mostrar todo o catálogo
+                </button>
+              )}
+            </div>
           )}
         </section>
 
-        {/* GRID DE PRODUTOS OU SKELETON */}
+        {/* GRID DE PRODUTOS */}
         {loading ? (
-          <div className="products-grid" aria-busy="true" aria-label="Carregando produtos">
+          <div className="products-grid" aria-busy="true">
             {Array.from({ length: 8 }).map((_, idx) => (
               <div key={idx} className="skeleton-card">
-                <div className="skeleton-box" style={{ width: '100%', aspectRatio: '1 / 1' }} />
-                <div style={{ padding: '1rem', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                  <div className="skeleton-box" style={{ height: '16px', width: '80%', borderRadius: '6px' }} />
-                  <div className="skeleton-box" style={{ height: '20px', width: '45%', borderRadius: '6px' }} />
-                  <div className="skeleton-box" style={{ height: '42px', width: '100%', borderRadius: '12px', marginTop: '6px' }} />
-                </div>
+                <div className="skeleton-box" style={{ width: '100%', aspectRatio: '4 / 5', borderRadius: '14px' }} />
+                <div className="skeleton-box" style={{ height: '14px', width: '75%', borderRadius: '6px' }} />
+                <div className="skeleton-box" style={{ height: '18px', width: '40%', borderRadius: '6px' }} />
+                <div className="skeleton-box" style={{ height: '40px', width: '100%', borderRadius: '10px' }} />
               </div>
             ))}
           </div>
         ) : displayProducts.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3.5rem 1rem', background: '#fff', borderRadius: '20px', border: '1px solid var(--color-border)' }}>
-            <p style={{ fontSize: '1.05rem', color: 'var(--color-text-main)', fontWeight: 600, marginBottom: '12px' }}>
+          <div style={{ textAlign: 'center', padding: '4rem 1rem', background: 'var(--bg-surface)', borderRadius: '16px', border: '1px solid var(--border-hairline)' }}>
+            <p style={{ fontSize: '1rem', color: 'var(--ink-primary)', fontWeight: 500, marginBottom: '14px' }}>
               Nenhum produto encontrado para este filtro.
             </p>
             <button
               type="button"
+              className="btn-primary-editorial"
               onClick={() => {
                 setSearchTerm('');
                 setSelectedCategory('Todos');
                 setShowPromosOnly(false);
               }}
-              style={{
-                minHeight: '44px',
-                padding: '0 22px',
-                borderRadius: '999px',
-                border: 'none',
-                background: 'var(--color-espresso)',
-                color: '#fff',
-                fontWeight: 700,
-                cursor: 'pointer'
-              }}
             >
-              Ver Todo o Catálogo
+              Limpar filtros
             </button>
           </div>
         ) : (
@@ -932,7 +929,7 @@ export default function Storefront() {
         )}
       </main>
 
-      {/* STICKY CART BAR (QUANDO HÁ ITENS NA SACOLA) */}
+      {/* STICKY CART BAR */}
       {cartItemCount > 0 && !isCartOpen && !selectedProductDetails && (
         <button
           type="button"
@@ -942,17 +939,17 @@ export default function Storefront() {
             setIsCartOpen(true);
           }}
         >
-          <span style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 700, fontSize: '0.92rem' }}>
-            <ShoppingBag size={18} />
-            {cartItemCount} {cartItemCount === 1 ? 'item' : 'itens'} • R$ {cartTotal.toFixed(2)}
+          <span style={{ display: 'flex', alignItems: 'center', gap: '10px', fontWeight: 600, fontSize: '0.88rem' }} className="tabular-nums">
+            <ShoppingBag size={17} />
+            {cartItemCount} {cartItemCount === 1 ? 'item' : 'itens'} · R$ {cartTotal.toFixed(2)}
           </span>
-          <span style={{ background: 'var(--color-gold)', color: 'var(--color-espresso)', padding: '6px 14px', borderRadius: '999px', fontWeight: 700, fontSize: '0.82rem' }}>
-            Ver Sacola →
+          <span style={{ background: '#ffffff', color: 'var(--ink-primary)', padding: '7px 14px', borderRadius: '999px', fontWeight: 600, fontSize: '0.8rem' }}>
+            Finalizar
           </span>
         </button>
       )}
 
-      {/* DRAWER DA SACOLA & CHECKOUT */}
+      {/* DRAWER SACOLA & CHECKOUT */}
       {isCartOpen && (
         <div
           className="cart-overlay"
@@ -965,18 +962,13 @@ export default function Storefront() {
             <div className="cart-header">
               <h2>
                 {checkoutMode === 'cart'
-                  ? `Sua Sacola (${cartItemCount})`
+                  ? `Sacola (${cartItemCount})`
                   : checkoutMode === 'customer'
-                    ? 'Seus Dados'
-                    : 'Pagamento via Pix'}
+                    ? 'Dados do Pedido'
+                    : 'Pagamento Pix'}
               </h2>
-              <button
-                type="button"
-                className="icon-close-btn"
-                aria-label="Fechar sacola"
-                onClick={() => setIsCartOpen(false)}
-              >
-                <X size={20} />
+              <button type="button" className="icon-close-btn" aria-label="Fechar" onClick={() => setIsCartOpen(false)}>
+                <X size={18} />
               </button>
             </div>
 
@@ -985,78 +977,57 @@ export default function Storefront() {
                 <div className="cart-items">
                   {cart.length === 0 ? (
                     <div className="empty-cart">
-                      <ShoppingBag size={42} style={{ opacity: 0.35, marginBottom: '10px' }} />
-                      <p style={{ fontWeight: 600 }}>Sua sacola está vazia.</p>
-                      <p style={{ fontSize: '0.85rem', marginTop: '4px' }}>Explore nossos cosméticos e adicione seus favoritos!</p>
+                      <ShoppingBag size={36} strokeWidth={1.4} style={{ opacity: 0.35, marginBottom: '10px' }} />
+                      <p style={{ fontWeight: 600, color: 'var(--ink-primary)' }}>Sua sacola está vazia</p>
+                      <p style={{ fontSize: '0.84rem', marginTop: '4px' }}>Adicione produtos para continuar.</p>
                     </div>
                   ) : (
                     <>
                       {cart.map((item) => {
                         const unitPrice = getEffectivePrice(item.product);
-                        const atMaxStock =
-                          item.product.stock !== undefined && item.quantity >= item.product.stock;
+                        const atMaxStock = item.product.stock !== undefined && item.quantity >= item.product.stock;
 
                         return (
                           <div key={item.product.id} className="cart-item">
                             <img
                               src={item.product.image || FALLBACK_IMAGE}
                               alt={item.product.name}
-                              width={64}
-                              height={64}
+                              width={60}
+                              height={72}
                               decoding="async"
                               onError={(e) => {
-                                if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) {
-                                  e.currentTarget.src = FALLBACK_IMAGE;
-                                }
+                                if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) e.currentTarget.src = FALLBACK_IMAGE;
                               }}
                             />
                             <div className="item-details">
                               <h4>{item.product.name}</h4>
                               <p>R$ {(unitPrice * item.quantity).toFixed(2)}</p>
                               <div className="quantity-controls">
-                                <button
-                                  type="button"
-                                  aria-label={`Diminuir quantidade de ${item.product.name}`}
-                                  onClick={() => updateQuantity(item.product.id, -1)}
-                                >
+                                <button type="button" aria-label="Diminuir" onClick={() => updateQuantity(item.product.id, -1)}>
                                   <Minus size={14} />
                                 </button>
-                                <span style={{ fontWeight: 700, minWidth: '20px', textAlign: 'center' }}>{item.quantity}</span>
-                                <button
-                                  type="button"
-                                  aria-label={`Aumentar quantidade de ${item.product.name}`}
-                                  disabled={atMaxStock}
-                                  onClick={() => updateQuantity(item.product.id, 1)}
-                                >
+                                <span style={{ fontWeight: 600, minWidth: '20px', textAlign: 'center', fontSize: '0.85rem' }}>{item.quantity}</span>
+                                <button type="button" aria-label="Aumentar" disabled={atMaxStock} onClick={() => updateQuantity(item.product.id, 1)}>
                                   <Plus size={14} />
                                 </button>
                               </div>
                             </div>
-                            <button
-                              type="button"
-                              className="remove-item"
-                              aria-label={`Remover ${item.product.name}`}
-                              onClick={() => removeFromCart(item.product.id)}
-                            >
-                              <Trash2 size={18} />
+                            <button type="button" className="remove-item" aria-label="Remover item" onClick={() => removeFromCart(item.product.id)}>
+                              <Trash2 size={16} />
                             </button>
                           </div>
                         );
                       })}
 
-                      {/* CUPOM DE DESCONTO */}
-                      <div style={{ background: '#fff', padding: '12px', borderRadius: '14px', border: '1px solid var(--color-border)' }}>
-                        <label htmlFor="coupon-input" style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-espresso)', display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '8px' }}>
-                          <Tag size={14} /> Possui cupom de desconto?
+                      {/* CUPOM */}
+                      <div style={{ background: 'var(--bg-surface)', padding: '12px', borderRadius: '12px', border: '1px solid var(--border-hairline)' }}>
+                        <label htmlFor="coupon-input" style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--ink-secondary)', display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '8px' }}>
+                          <Tag size={14} /> Cupom de desconto
                         </label>
                         {appliedCoupon ? (
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '8px 12px', borderRadius: '10px', color: '#166534', fontSize: '0.85rem', fontWeight: 700 }}>
-                            <span>✓ {appliedCoupon.code} (-R$ {couponDiscount.toFixed(2)})</span>
-                            <button
-                              type="button"
-                              onClick={() => setAppliedCoupon(null)}
-                              style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem' }}
-                            >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f0fdf4', border: '1px solid #bbf7d0', padding: '8px 12px', borderRadius: '8px', color: '#166534', fontSize: '0.82rem', fontWeight: 600 }}>
+                            <span>{appliedCoupon.code} (-R$ {couponDiscount.toFixed(2)})</span>
+                            <button type="button" onClick={() => setAppliedCoupon(null)} style={{ background: 'none', border: 'none', color: '#991b1b', fontWeight: 600, cursor: 'pointer', fontSize: '0.78rem' }}>
                               Remover
                             </button>
                           </div>
@@ -1067,14 +1038,14 @@ export default function Storefront() {
                               type="text"
                               value={couponInput}
                               onChange={(e) => setCouponInput(e.target.value.toUpperCase())}
-                              placeholder="Digite o código"
-                              style={{ flex: 1, minHeight: '40px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--color-border)', fontSize: '0.88rem', textTransform: 'uppercase' }}
+                              placeholder="Código do cupom"
+                              style={{ flex: 1, height: '38px', padding: '0 12px', borderRadius: '8px', border: '1px solid var(--border-hairline)', fontSize: '0.84rem', textTransform: 'uppercase' }}
                             />
                             <button
                               type="button"
                               disabled={couponLoading || !couponInput.trim()}
                               onClick={handleApplyCoupon}
-                              style={{ minHeight: '40px', padding: '0 14px', borderRadius: '10px', border: 'none', background: 'var(--color-espresso)', color: '#fff', fontWeight: 700, fontSize: '0.84rem', cursor: 'pointer' }}
+                              style={{ height: '38px', padding: '0 14px', borderRadius: '8px', border: 'none', background: 'var(--ink-primary)', color: '#fff', fontWeight: 600, fontSize: '0.8rem', cursor: 'pointer' }}
                             >
                               {couponLoading ? '...' : 'Aplicar'}
                             </button>
@@ -1084,24 +1055,24 @@ export default function Storefront() {
 
                       {/* CROSS-SELL */}
                       {crossSellProducts.length > 0 && (
-                        <div style={{ marginTop: '6px' }}>
-                          <p style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--color-text-light)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.6px' }}>
-                            ✨ Complete sua rotina
+                        <div style={{ marginTop: '4px' }}>
+                          <p style={{ fontSize: '0.72rem', fontWeight: 600, color: 'var(--ink-muted)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '0.1em' }}>
+                            Complete sua rotina
                           </p>
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             {crossSellProducts.map((p) => (
-                              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', background: '#fff', padding: '8px 10px', borderRadius: '12px', border: '1px dashed var(--color-gold)' }}>
-                                <img src={p.image || FALLBACK_IMAGE} alt={p.name} width={44} height={44} style={{ width: 44, height: 44, borderRadius: '8px', objectFit: 'cover' }} />
+                              <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', background: 'var(--bg-surface)', padding: '8px 10px', borderRadius: '10px', border: '1px solid var(--border-hairline)' }}>
+                                <img src={p.image || FALLBACK_IMAGE} alt={p.name} width={40} height={48} style={{ width: 40, height: 48, borderRadius: '6px', objectFit: 'cover' }} />
                                 <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div style={{ fontSize: '0.82rem', fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
-                                  <div style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--color-gold-dark)' }}>R$ {getEffectivePrice(p).toFixed(2)}</div>
+                                  <div style={{ fontSize: '0.8rem', fontWeight: 500, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</div>
+                                  <div style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--ink-primary)' }} className="tabular-nums">R$ {getEffectivePrice(p).toFixed(2)}</div>
                                 </div>
                                 <button
                                   type="button"
                                   onClick={() => addToCart(p)}
-                                  style={{ minHeight: '34px', padding: '0 10px', borderRadius: '8px', border: 'none', background: 'var(--color-rose-soft)', color: 'var(--color-espresso)', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer' }}
+                                  style={{ height: '32px', padding: '0 10px', borderRadius: '8px', border: '1px solid var(--border-hairline)', background: 'var(--bg-page)', color: 'var(--ink-primary)', fontWeight: 600, fontSize: '0.76rem', cursor: 'pointer' }}
                                 >
-                                  + Levar
+                                  Adicionar
                                 </button>
                               </div>
                             ))}
@@ -1115,7 +1086,7 @@ export default function Storefront() {
                 {cart.length > 0 && (
                   <div className="cart-footer">
                     {couponDiscount > 0 && (
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.88rem', color: '#15803d', fontWeight: 600, marginBottom: '6px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.84rem', color: '#15803d', fontWeight: 600, marginBottom: '6px' }} className="tabular-nums">
                         <span>Desconto ({appliedCoupon?.code})</span>
                         <span>- R$ {couponDiscount.toFixed(2)}</span>
                       </div>
@@ -1126,24 +1097,24 @@ export default function Storefront() {
                     </div>
 
                     {hasPixOnlyPromo && (
-                      <div style={{ background: '#fffbeb', color: '#92400e', padding: '8px 10px', borderRadius: '10px', fontSize: '0.8rem', marginBottom: '10px', border: '1px solid #fde68a', fontWeight: 600 }}>
-                        Oferta exclusiva PIX na sacola: pagamento por cartão indisponível para estes itens.
+                      <div style={{ background: '#fffbeb', color: '#92400e', padding: '8px 10px', borderRadius: '8px', fontSize: '0.78rem', marginBottom: '10px', border: '1px solid #fde68a' }}>
+                        Item com oferta exclusiva para PIX na sacola.
                       </div>
                     )}
 
                     <div className="cart-footer-buttons">
                       {!hasPixOnlyPromo && (
                         <button type="button" className="checkout-btn-infinitepay" onClick={() => handleStartCheckout('cartao')}>
-                          <CreditCard size={18} /> Pagar com Cartão
+                          <CreditCard size={17} /> Pagar com Cartão
                         </button>
                       )}
                       {pixKey && (
                         <button type="button" className="checkout-btn-pix" onClick={() => handleStartCheckout('pix')}>
-                          <QrCode size={18} /> Pagar com Pix (QR Code)
+                          <QrCode size={17} /> Pagar com Pix
                         </button>
                       )}
                       <button type="button" className="checkout-btn" onClick={() => handleStartCheckout('whatsapp')}>
-                        <MessageCircle size={18} /> Finalizar pelo WhatsApp
+                        <MessageCircle size={17} /> Finalizar pelo WhatsApp
                       </button>
                     </div>
                   </div>
@@ -1153,31 +1124,63 @@ export default function Storefront() {
 
             {checkoutMode === 'customer' && (
               <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '14px', flex: 1, overflowY: 'auto' }}>
-                <div style={{ background: '#fff', padding: '12px 14px', borderRadius: '12px', border: '1px solid var(--color-border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontSize: '0.88rem', color: 'var(--color-text-light)' }}>
-                    {cartItemCount} {cartItemCount === 1 ? 'item' : 'itens'} na sacola
+                <div style={{ background: 'var(--bg-surface)', padding: '12px 14px', borderRadius: '10px', border: '1px solid var(--border-hairline)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }} className="tabular-nums">
+                  <span style={{ fontSize: '0.84rem', color: 'var(--ink-secondary)' }}>
+                    {cartItemCount} {cartItemCount === 1 ? 'item' : 'itens'}
                   </span>
-                  <strong style={{ color: 'var(--color-espresso)', fontSize: '1.05rem' }}>R$ {cartTotal.toFixed(2)}</strong>
+                  <strong style={{ color: 'var(--ink-primary)', fontSize: '1rem' }}>R$ {cartTotal.toFixed(2)}</strong>
                 </div>
 
+                {/* Modalidade: Entrega vs Retirada na Loja Física */}
                 <div>
-                  <label htmlFor="checkout-name" style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--color-espresso)', display: 'block', marginBottom: '5px' }}>
-                    Seu Nome Completo *
+                  <span style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--ink-primary)', display: 'block', marginBottom: '6px' }}>
+                    Como prefere receber?
+                  </span>
+                  <div className="delivery-toggle">
+                    <button
+                      type="button"
+                      className={`delivery-option ${deliveryType === 'entrega' ? 'active' : ''}`}
+                      onClick={() => setDeliveryType('entrega')}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}><Truck size={15} /> Entrega</span>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 400, opacity: 0.85 }}>No seu endereço</span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`delivery-option ${deliveryType === 'retirada' ? 'active' : ''}`}
+                      onClick={() => setDeliveryType('retirada')}
+                    >
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}><Store size={15} /> Retirar na Loja</span>
+                      <span style={{ fontSize: '0.72rem', fontWeight: 400, opacity: 0.85 }}>Grátis · Loja física</span>
+                    </button>
+                  </div>
+                </div>
+
+                {deliveryType === 'retirada' && (
+                  <div style={{ background: 'var(--bg-subtle)', padding: '10px 12px', borderRadius: '10px', fontSize: '0.8rem', color: 'var(--ink-secondary)', border: '1px solid var(--border-hairline)' }}>
+                    <strong style={{ color: 'var(--ink-primary)', display: 'block', marginBottom: '2px' }}>Ponto de retirada:</strong>
+                    {storeAddress} · {storeHours}
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="checkout-name" style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--ink-primary)', display: 'block', marginBottom: '5px' }}>
+                    Nome completo *
                   </label>
                   <input
                     id="checkout-name"
                     type="text"
                     autoComplete="name"
-                    placeholder="Ex: Maria Clara"
+                    placeholder="Seu nome"
                     value={customerInfo.name}
                     onChange={(e) => setCustomerInfo({ ...customerInfo, name: e.target.value })}
-                    style={{ width: '100%', minHeight: '46px', padding: '0 14px', borderRadius: '10px', border: '1px solid var(--color-border)', fontSize: '0.96rem', background: '#fff' }}
+                    style={{ width: '100%', height: '44px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--border-hairline)', fontSize: '0.9rem', background: '#fff' }}
                   />
                 </div>
 
                 <div>
-                  <label htmlFor="checkout-phone" style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--color-espresso)', display: 'block', marginBottom: '5px' }}>
-                    Seu WhatsApp (com DDD) *
+                  <label htmlFor="checkout-phone" style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--ink-primary)', display: 'block', marginBottom: '5px' }}>
+                    WhatsApp (com DDD) *
                   </label>
                   <input
                     id="checkout-phone"
@@ -1186,66 +1189,54 @@ export default function Storefront() {
                     placeholder="(75) 98888-8888"
                     value={customerInfo.phone}
                     onChange={(e) => setCustomerInfo({ ...customerInfo, phone: formatPhoneMask(e.target.value) })}
-                    style={{ width: '100%', minHeight: '46px', padding: '0 14px', borderRadius: '10px', border: '1px solid var(--color-border)', fontSize: '0.96rem', background: '#fff' }}
+                    style={{ width: '100%', height: '44px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--border-hairline)', fontSize: '0.9rem', background: '#fff' }}
                   />
                 </div>
 
-                <div>
-                  <label htmlFor="checkout-address" style={{ fontWeight: 700, fontSize: '0.88rem', color: 'var(--color-espresso)', display: 'block', marginBottom: '5px' }}>
-                    Endereço de Entrega (Opcional)
-                  </label>
-                  <input
-                    id="checkout-address"
-                    type="text"
-                    autoComplete="street-address"
-                    placeholder="Rua, Número, Bairro..."
-                    value={customerInfo.address}
-                    onChange={(e) => setCustomerInfo({ ...customerInfo, address: e.target.value })}
-                    style={{ width: '100%', minHeight: '46px', padding: '0 14px', borderRadius: '10px', border: '1px solid var(--color-border)', fontSize: '0.96rem', background: '#fff' }}
-                  />
-                </div>
+                {deliveryType === 'entrega' && (
+                  <div>
+                    <label htmlFor="checkout-address" style={{ fontWeight: 600, fontSize: '0.82rem', color: 'var(--ink-primary)', display: 'block', marginBottom: '5px' }}>
+                      Endereço de entrega
+                    </label>
+                    <input
+                      id="checkout-address"
+                      type="text"
+                      autoComplete="street-address"
+                      placeholder="Rua, número, bairro..."
+                      value={customerInfo.address}
+                      onChange={(e) => setCustomerInfo({ ...customerInfo, address: e.target.value })}
+                      style={{ width: '100%', height: '44px', padding: '0 12px', borderRadius: '10px', border: '1px solid var(--border-hairline)', fontSize: '0.9rem', background: '#fff' }}
+                    />
+                  </div>
+                )}
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.8rem', color: 'var(--color-text-light)', background: '#fff', padding: '10px 12px', borderRadius: '10px', border: '1px solid var(--color-border)' }}>
-                  <ShieldCheck size={18} color="#15803d" style={{ flexShrink: 0 }} />
-                  <span>Seus dados são usados apenas para entrega e acompanhamento do seu pedido.</span>
-                </div>
-
-                <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', paddingTop: '12px' }}>
-                  <button
-                    type="button"
-                    className="checkout-btn-infinitepay"
-                    disabled={isCheckoutLoading}
-                    onClick={handleProceedPayment}
-                  >
-                    {isCheckoutLoading ? <span className="spinner-small" /> : 'Continuar para Pagamento →'}
+                <div style={{ marginTop: 'auto', display: 'flex', flexDirection: 'column', gap: '8px', paddingTop: '12px' }}>
+                  <button type="button" className="checkout-btn-infinitepay" disabled={isCheckoutLoading} onClick={handleProceedPayment}>
+                    {isCheckoutLoading ? <span className="spinner-small" /> : 'Continuar para pagamento'}
                   </button>
                   <button
                     type="button"
                     onClick={() => setCheckoutMode('cart')}
-                    style={{ minHeight: '42px', background: 'transparent', border: 'none', color: 'var(--color-text-light)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                    style={{ height: '38px', background: 'transparent', border: 'none', color: 'var(--ink-secondary)', fontWeight: 500, cursor: 'pointer', fontSize: '0.84rem' }}
                   >
-                    Voltar para a Sacola
+                    Voltar para a sacola
                   </button>
                 </div>
               </div>
             )}
 
             {checkoutMode === 'pix' && (
-              <div style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', flex: 1, overflowY: 'auto' }}>
-                <p style={{ color: 'var(--color-text-light)', fontSize: '0.9rem', marginBottom: '12px' }}>
-                  Escaneie o QR Code no app do seu banco ou copie o código Pix abaixo:
+              <div style={{ padding: '1.35rem', display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', flex: 1, overflowY: 'auto' }}>
+                <p style={{ color: 'var(--ink-secondary)', fontSize: '0.86rem', marginBottom: '14px' }}>
+                  Escaneie o QR Code no aplicativo do seu banco ou copie o código Pix abaixo:
                 </p>
 
-                <div style={{ background: '#fff', padding: '14px', borderRadius: '16px', border: '1px solid var(--color-border)', marginBottom: '14px' }}>
-                  {pixPayload ? (
-                    <QRCodeSVG value={pixPayload} size={190} />
-                  ) : (
-                    <div style={{ width: 190, height: 190, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>Gerando...</div>
-                  )}
+                <div style={{ background: '#fff', padding: '14px', borderRadius: '14px', border: '1px solid var(--border-hairline)', marginBottom: '14px' }}>
+                  {pixPayload ? <QRCodeSVG value={pixPayload} size={186} /> : <div style={{ width: 186, height: 186 }} />}
                 </div>
 
-                <p style={{ fontWeight: 700, fontSize: '1.2rem', color: 'var(--color-espresso)', marginBottom: '14px' }}>
-                  Total: R$ {cartTotal.toFixed(2)}
+                <p style={{ fontWeight: 700, fontSize: '1.15rem', color: 'var(--ink-primary)', marginBottom: '14px' }} className="tabular-nums">
+                  R$ {cartTotal.toFixed(2)}
                 </p>
 
                 {pixPayload && (
@@ -1254,17 +1245,18 @@ export default function Storefront() {
                     onClick={async () => {
                       await navigator.clipboard.writeText(pixPayload).catch(() => {});
                       setPixCopied(true);
-                      showToast({ message: 'Código Pix Copia e Cola copiado!' });
+                      showToast({ message: 'Código Pix copiado' });
                       setTimeout(() => setPixCopied(false), 3000);
                     }}
                     style={{
-                      minHeight: '44px',
+                      height: '42px',
                       padding: '0 20px',
                       borderRadius: '10px',
-                      border: '1px solid var(--color-border)',
+                      border: '1px solid var(--border-hairline)',
                       background: pixCopied ? '#f0fdf4' : '#fff',
-                      color: pixCopied ? '#15803d' : 'var(--color-espresso)',
-                      fontWeight: 700,
+                      color: pixCopied ? '#15803d' : 'var(--ink-primary)',
+                      fontWeight: 600,
+                      fontSize: '0.86rem',
                       cursor: 'pointer',
                       display: 'inline-flex',
                       alignItems: 'center',
@@ -1272,20 +1264,20 @@ export default function Storefront() {
                       marginBottom: '20px'
                     }}
                   >
-                    {pixCopied ? <><Check size={16} /> Código Copiado!</> : 'Copiar Código Pix'}
+                    {pixCopied ? <><Check size={16} /> Código copiado</> : 'Copiar código Pix'}
                   </button>
                 )}
 
-                <div style={{ marginTop: 'auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ marginTop: 'auto', width: '100%', display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   <button type="button" className="checkout-btn" onClick={() => handleWhatsAppOrder(true)}>
-                    <MessageCircle size={18} /> Já Paguei! Enviar Comprovante
+                    <MessageCircle size={17} /> Enviar comprovante no WhatsApp
                   </button>
                   <button
                     type="button"
                     onClick={() => setCheckoutMode('cart')}
-                    style={{ minHeight: '40px', background: 'transparent', border: 'none', color: 'var(--color-text-light)', fontWeight: 600, cursor: 'pointer', textDecoration: 'underline' }}
+                    style={{ height: '38px', background: 'transparent', border: 'none', color: 'var(--ink-secondary)', fontWeight: 500, cursor: 'pointer', fontSize: '0.84rem' }}
                   >
-                    Voltar para a Sacola
+                    Voltar para a sacola
                   </button>
                 </div>
               </div>
@@ -1294,7 +1286,7 @@ export default function Storefront() {
         </div>
       )}
 
-      {/* MODAL / BOTTOM-SHEET DE DETALHES DO PRODUTO */}
+      {/* MODAL EDITORIAL DE DETALHES (2 COLUNAS NO DESKTOP) */}
       {selectedProductDetails && (
         <div
           className="modal-backdrop"
@@ -1304,147 +1296,149 @@ export default function Storefront() {
           onClick={closeProductDetails}
         >
           <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
               <button
                 type="button"
                 onClick={() => handleShareProduct(selectedProductDetails)}
-                style={{
-                  minHeight: '40px',
-                  padding: '0 14px',
-                  borderRadius: '999px',
-                  border: '1px solid var(--color-border)',
-                  background: 'var(--color-rose-light)',
-                  color: 'var(--color-espresso)',
-                  fontWeight: 600,
-                  fontSize: '0.84rem',
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px'
-                }}
+                className="header-link-btn"
+                style={{ minHeight: '36px', fontSize: '0.78rem' }}
               >
-                <Share2 size={15} /> Compartilhar
+                <Share2 size={14} /> Compartilhar
               </button>
-              <button
-                type="button"
-                className="icon-close-btn"
-                aria-label="Fechar detalhes"
-                onClick={closeProductDetails}
-              >
-                <X size={20} />
+              <button type="button" className="icon-close-btn" aria-label="Fechar" onClick={closeProductDetails}>
+                <X size={18} />
               </button>
             </div>
 
-            <div style={{ width: '100%', height: '250px', borderRadius: '16px', overflow: 'hidden', position: 'relative', background: '#fafafa', marginBottom: '18px' }}>
-              {selectedProductDetails.isPromotion && getDiscountPercent(selectedProductDetails) > 0 && (
-                <span className="card-badge promo">-{getDiscountPercent(selectedProductDetails)}% OFF</span>
-              )}
-              <img
-                src={selectedProductDetails.image || FALLBACK_IMAGE}
-                alt={selectedProductDetails.name}
-                decoding="async"
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-                onError={(e) => {
-                  if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) {
-                    e.currentTarget.src = FALLBACK_IMAGE;
-                  }
-                }}
-              />
-            </div>
+            <div className="modal-grid">
+              <div style={{ width: '100%', aspectRatio: '4 / 5', borderRadius: '14px', overflow: 'hidden', position: 'relative', background: 'var(--bg-page)', border: '1px solid var(--border-hairline)' }}>
+                {selectedProductDetails.isPromotion && getDiscountPercent(selectedProductDetails) > 0 && (
+                  <span className="card-badge promo">-{getDiscountPercent(selectedProductDetails)}%</span>
+                )}
+                <img
+                  src={selectedProductDetails.image || FALLBACK_IMAGE}
+                  alt={selectedProductDetails.name}
+                  decoding="async"
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  onError={(e) => {
+                    if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) e.currentTarget.src = FALLBACK_IMAGE;
+                  }}
+                />
+              </div>
 
-            {selectedProductDetails.category && (
-              <span className="product-category-tag" style={{ display: 'block', marginBottom: '4px' }}>
-                {selectedProductDetails.category}
-                {selectedProductDetails.brand ? ` • ${selectedProductDetails.brand}` : ''}
-              </span>
-            )}
-            <h2 style={{ fontFamily: 'var(--font-heading)', margin: '0 0 8px 0', fontSize: '1.45rem', color: 'var(--color-espresso)' }}>
-              {selectedProductDetails.name}
-            </h2>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {(selectedProductDetails.category || selectedProductDetails.brand) && (
+                  <span className="product-category-tag">
+                    {[selectedProductDetails.category, selectedProductDetails.brand].filter(Boolean).join(' · ')}
+                  </span>
+                )}
 
-            <div className="product-price-row" style={{ marginBottom: '16px' }}>
-              {selectedProductDetails.isPromotion && selectedProductDetails.promotionalPrice ? (
-                <>
-                  <span className="price-old" style={{ fontSize: '1rem' }}>R$ {selectedProductDetails.price.toFixed(2)}</span>
-                  <span className="price-current promo" style={{ fontSize: '1.7rem' }}>R$ {selectedProductDetails.promotionalPrice.toFixed(2)}</span>
-                </>
-              ) : (
-                <span className="price-current" style={{ fontSize: '1.7rem' }}>R$ {selectedProductDetails.price.toFixed(2)}</span>
-              )}
-            </div>
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.85rem', fontWeight: 600, lineHeight: 1.15, color: 'var(--ink-primary)' }}>
+                  {selectedProductDetails.name}
+                </h2>
 
-            <div style={{ background: 'var(--color-rose-light)', border: '1px solid var(--color-border)', padding: '16px', borderRadius: '14px', marginBottom: '18px' }}>
-              <h3 style={{ margin: '0 0 8px 0', color: 'var(--color-gold-dark)', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.95rem' }}>
-                <Sparkles size={16} /> Sobre este Cosmético
-              </h3>
-              <p style={{ margin: 0, fontSize: '0.92rem', color: 'var(--color-text-main)', lineHeight: 1.65, whiteSpace: 'pre-line' }}>
-                {selectedProductDetails.description ||
-                  'Cuidado intensivo e fórmula enriquecida para realçar a sua beleza natural. Toque aveludado e sensação imediata de maciez e hidratação para a sua rotina de autocuidado.'}
-              </p>
-            </div>
-
-            {selectedProductDetails.stock !== undefined && selectedProductDetails.stock <= 0 ? (
-              <button type="button" className="add-to-cart-btn" disabled>
-                Produto Esgotado
-              </button>
-            ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', border: '1px solid var(--color-border)', borderRadius: '12px', padding: '4px' }}>
-                    <button
-                      type="button"
-                      aria-label="Diminuir quantidade"
-                      onClick={() => setModalQty((q) => Math.max(1, q - 1))}
-                      style={{ width: '36px', height: '36px', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-espresso)' }}
-                    >
-                      <Minus size={16} />
-                    </button>
-                    <span style={{ minWidth: '28px', textAlign: 'center', fontWeight: 700 }}>{modalQty}</span>
-                    <button
-                      type="button"
-                      aria-label="Aumentar quantidade"
-                      disabled={selectedProductDetails.stock !== undefined && modalQty >= selectedProductDetails.stock}
-                      onClick={() => setModalQty((q) => q + 1)}
-                      style={{ width: '36px', height: '36px', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--color-espresso)' }}
-                    >
-                      <Plus size={16} />
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    className="add-to-cart-btn"
-                    style={{ flex: 1, marginTop: 0, minHeight: '48px' }}
-                    onClick={() => {
-                      addToCart(selectedProductDetails, modalQty);
-                      closeProductDetails();
-                    }}
-                  >
-                    <ShoppingBag size={18} /> Adicionar • R$ {(getEffectivePrice(selectedProductDetails) * modalQty).toFixed(2)}
-                  </button>
+                <div className="product-price-row">
+                  {selectedProductDetails.isPromotion && selectedProductDetails.promotionalPrice ? (
+                    <>
+                      <span className="price-old" style={{ fontSize: '0.95rem' }}>R$ {selectedProductDetails.price.toFixed(2)}</span>
+                      <span className="price-current promo" style={{ fontSize: '1.55rem' }}>R$ {selectedProductDetails.promotionalPrice.toFixed(2)}</span>
+                    </>
+                  ) : (
+                    <span className="price-current" style={{ fontSize: '1.55rem' }}>R$ {selectedProductDetails.price.toFixed(2)}</span>
+                  )}
                 </div>
 
-                <button
-                  type="button"
-                  className="checkout-btn"
-                  onClick={() => {
-                    const msg = `Olá May! Gostaria de comprar ${modalQty}x *${selectedProductDetails.name}* (R$ ${(getEffectivePrice(selectedProductDetails) * modalQty).toFixed(2)}). Tem disponível?`;
-                    window.open(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
-                  }}
-                >
-                  <MessageCircle size={18} /> Comprar Direto no WhatsApp
-                </button>
+                {selectedProductDetails.stock !== undefined && (
+                  <div style={{ fontSize: '0.78rem', color: selectedProductDetails.stock > 0 ? '#15803d' : '#b91c1c', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <span className="live-dot" style={{ background: selectedProductDetails.stock > 0 ? '#16a34a' : '#dc2626' }} />
+                    {selectedProductDetails.stock > 0
+                      ? `Em estoque (${selectedProductDetails.stock} un. disponíveis na loja física e online)`
+                      : 'Produto esgotado no momento'}
+                  </div>
+                )}
+
+                <div style={{ borderTop: '1px solid var(--border-hairline)', borderBottom: '1px solid var(--border-hairline)', padding: '14px 0' }}>
+                  <p style={{ margin: 0, fontSize: '0.88rem', color: 'var(--ink-secondary)', lineHeight: 1.7, whiteSpace: 'pre-line' }}>
+                    {selectedProductDetails.description ||
+                      'Fórmula selecionada para realçar sua beleza natural com toque suave e cuidado diário.'}
+                  </p>
+                </div>
+
+                {selectedProductDetails.stock !== undefined && selectedProductDetails.stock <= 0 ? (
+                  <button type="button" className="add-to-cart-btn" disabled>
+                    Produto indisponível
+                  </button>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', border: '1px solid var(--border-hairline)', borderRadius: '10px', padding: '3px' }}>
+                        <button
+                          type="button"
+                          aria-label="Diminuir quantidade"
+                          onClick={() => setModalQty((q) => Math.max(1, q - 1))}
+                          style={{ width: '34px', height: '34px', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Minus size={15} />
+                        </button>
+                        <span style={{ minWidth: '26px', textAlign: 'center', fontWeight: 600, fontSize: '0.9rem' }}>{modalQty}</span>
+                        <button
+                          type="button"
+                          aria-label="Aumentar quantidade"
+                          disabled={selectedProductDetails.stock !== undefined && modalQty >= selectedProductDetails.stock}
+                          onClick={() => setModalQty((q) => q + 1)}
+                          style={{ width: '34px', height: '34px', border: 'none', background: 'transparent', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+                        >
+                          <Plus size={15} />
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        className="add-to-cart-btn solid"
+                        style={{ flex: 1, marginTop: 0, height: '44px' }}
+                        onClick={() => {
+                          addToCart(selectedProductDetails, modalQty);
+                          closeProductDetails();
+                        }}
+                      >
+                        Adicionar · R$ {(getEffectivePrice(selectedProductDetails) * modalQty).toFixed(2)}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="btn-secondary-editorial"
+                      style={{ width: '100%', justifyContent: 'center', borderRadius: '10px' }}
+                      onClick={() => {
+                        const msg = `Olá May! Gostaria de reservar/comprar ${modalQty}x ${selectedProductDetails.name} (R$ ${(getEffectivePrice(selectedProductDetails) * modalQty).toFixed(2)}).`;
+                        window.open(`https://wa.me/${whatsappNumber}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
+                      }}
+                    >
+                      <MessageCircle size={16} /> Comprar pelo WhatsApp
+                    </button>
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         </div>
       )}
 
+      {/* FOOTER */}
       <footer className="footer" style={{ paddingBottom: cartItemCount > 0 ? '96px' : '2.5rem' }}>
-        <p style={{ fontWeight: 600, color: 'var(--color-espresso)', marginBottom: '4px' }}>
-          May Cosméticos — Beleza &amp; Bem-Estar
-        </p>
-        <p>&copy; {new Date().getFullYear()} May Cosméticos. Todos os direitos reservados.</p>
+        <div className="footer-inner">
+          <div>
+            <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.35rem', fontWeight: 600, color: 'var(--ink-primary)' }}>
+              May Cosméticos
+            </div>
+            <p style={{ marginTop: '4px', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+              {storeAddress} · {storeHours}
+            </p>
+          </div>
+          <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+            &copy; {new Date().getFullYear()} May Cosméticos. Todos os direitos reservados.
+          </p>
+        </div>
       </footer>
 
       <BottomNav />

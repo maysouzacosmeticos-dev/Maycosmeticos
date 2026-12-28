@@ -75,7 +75,8 @@ export default async function handler(req, res) {
   }
 
   try {
-    const { items, customerInfo, couponCode } = req.body || {};
+    const { items, customerInfo, couponCode, deliveryType } = req.body || {};
+    const safeDeliveryType = deliveryType === 'retirada' ? 'retirada' : 'entrega';
     const method = ['InfinitePay', 'WhatsApp', 'Pix'].includes(req.body?.method)
       ? req.body.method
       : 'InfinitePay';
@@ -201,6 +202,7 @@ export default async function handler(req, res) {
       couponCode: appliedCoupon,
       total: finalTotal,
       method,
+      deliveryType: safeDeliveryType,
       source: 'Online',
       status: 'pendente',
       customerName: safeName,
@@ -230,10 +232,11 @@ export default async function handler(req, res) {
     };
 
     const couponLine = appliedCoupon ? `\nCupom: ${appliedCoupon} (-R$ ${discountAmount.toFixed(2)})` : '';
+    const deliveryLine = safeDeliveryType === 'retirada' ? '\nModalidade: Retirada na Loja Física' : '\nModalidade: Entrega';
 
     if (method === 'WhatsApp' || method === 'Pix') {
       await sendTelegramNotification(
-        `🔔 Novo Pedido (${method})\nCliente: ${safeName}\nTotal: R$ ${finalTotal.toFixed(2)}${couponLine}\n\nO cliente deve enviar o comprovante em breve.`
+        `Novo Pedido (${method})\nCliente: ${safeName}\nTotal: R$ ${finalTotal.toFixed(2)}${couponLine}${deliveryLine}\n\nAguardando comprovante/confirmação.`
       );
       return res.status(200).json({ success: true, saleId, total: finalTotal, discount: discountAmount, couponCode: appliedCoupon });
     }
