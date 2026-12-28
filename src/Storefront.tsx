@@ -104,7 +104,6 @@ export default function Storefront() {
   const [isCheckoutLoading, setIsCheckoutLoading] = useState(false);
   const [storeProducts, setStoreProducts] = useState<Product[]>(localProducts);
   const [loading, setLoading] = useState(true);
-  const [isSyncedLive, setIsSyncedLive] = useState(false);
 
   // Configurações da loja física + pagamento
   const [pixKey, setPixKey] = useState('');
@@ -195,7 +194,6 @@ export default function Storefront() {
         snapshot.forEach((d) => items.push({ id: d.id, ...d.data() } as Product));
         if (items.length > 0) {
           setStoreProducts(items);
-          setIsSyncedLive(true);
 
           // Mantém itens do carrinho e modal sincronizados com o estoque real
           const mapById = new Map(items.map((p) => [p.id, p]));
@@ -678,7 +676,7 @@ export default function Storefront() {
       <div className="announcement-bar">
         <span>Retirada grátis na loja física</span>
         <span className="announcement-sep">|</span>
-        <span>Estoque sincronizado em tempo real</span>
+        <span>Cosméticos 100% originais</span>
         <span className="announcement-sep">|</span>
         <span>Pix e Cartão</span>
       </div>
@@ -743,8 +741,7 @@ export default function Storefront() {
         <section className="hero-editorial">
           <div className="hero-editorial-copy">
             <div className="hero-kicker">
-              <span className="live-dot" />
-              {isSyncedLive ? 'Estoque sincronizado ao vivo com a loja física' : 'Curadoria de Beleza & Skincare'}
+              Curadoria de Beleza &amp; Autocuidado
             </div>
             <h1 className="hero-title">Floresça a sua melhor versão</h1>
             <p className="hero-desc">
@@ -1449,11 +1446,10 @@ export default function Storefront() {
                 </div>
 
                 {selectedProductDetails.stock !== undefined && (
-                  <div style={{ fontSize: '0.78rem', color: selectedProductDetails.stock > 0 ? '#15803d' : '#b91c1c', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span className="live-dot" style={{ background: selectedProductDetails.stock > 0 ? '#16a34a' : '#dc2626' }} />
+                  <div style={{ fontSize: '0.78rem', color: selectedProductDetails.stock > 0 ? '#15803d' : '#b91c1c', fontWeight: 600 }}>
                     {selectedProductDetails.stock > 0
-                      ? `Em estoque (${selectedProductDetails.stock} un. disponíveis na loja física e online)`
-                      : 'Produto esgotado no momento'}
+                      ? 'Disponível para entrega ou retirada na loja'
+                      : 'Produto indisponível no momento'}
                   </div>
                 )}
 
