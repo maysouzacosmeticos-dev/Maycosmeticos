@@ -29,7 +29,7 @@ export function BottomNav() {
     flexDirection: 'column' as const,
     alignItems: 'center',
     justifyContent: 'center',
-    color: isActive(path) ? 'var(--color-espresso)' : 'var(--color-text-light)',
+    color: isActive(path) ? '#e4c39b' : 'rgba(250, 247, 245, 0.62)',
     background: 'none',
     border: 'none',
     cursor: 'pointer',
@@ -43,13 +43,13 @@ export function BottomNav() {
       style={{
         position: 'fixed',
         bottom: 0, left: 0, right: 0,
-        background: '#ffffff',
-        borderTop: '1px solid var(--color-border)',
+        background: '#1a1312',
+        borderTop: '1px solid rgba(228, 195, 155, 0.18)',
         display: 'flex',
         justifyContent: 'space-around',
         paddingBottom: 'env(safe-area-inset-bottom)',
         zIndex: 1200,
-        boxShadow: '0 -4px 16px rgba(27, 22, 21, 0.08)'
+        boxShadow: '0 -6px 20px rgba(0, 0, 0, 0.22)'
       }}
     >
       <button style={navItemStyle('/pdv')} onClick={() => navigate('/pdv')} aria-current={isActive('/pdv') ? 'page' : undefined}>

@@ -321,18 +321,21 @@ export default function PDV() {
 
   return (
     <div style={{ background: 'var(--admin-bg)', minHeight: '100vh', color: 'var(--admin-ink)' }}>
-      {/* Top Bar PDV */}
-      <header style={{ background: '#ffffff', borderBottom: '1px solid var(--admin-border)', padding: '14px 20px', position: 'sticky', top: 0, zIndex: 20 }}>
+      {/* Top Bar PDV — Espresso Veludo & Champagne */}
+      <header style={{ background: '#1a1312', borderBottom: '1px solid rgba(228, 195, 155, 0.18)', padding: '14px 20px', position: 'sticky', top: 0, zIndex: 20, color: '#ffffff' }}>
         <div style={{ maxWidth: '1320px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-          <div>
-            <h1 style={{ fontSize: '1.15rem', fontWeight: 700, margin: 0, letterSpacing: '-0.02em' }}>
-              PDV Balcão — May Cosméticos
-            </h1>
-            <div style={{ fontSize: '0.75rem', color: 'var(--admin-muted)', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '2px' }}>
-              <span className="live-dot" /> Estoque sincronizado em tempo real com a loja online
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+            <img src="/logo.jpeg" alt="May Cosméticos" style={{ width: '36px', height: '36px', borderRadius: '50%', objectFit: 'cover', border: '1.5px solid #c69a67' }} />
+            <div>
+              <h1 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.3rem', fontWeight: 600, margin: 0, color: '#ffffff' }}>
+                PDV Balcão — May Cosméticos
+              </h1>
+              <div style={{ fontSize: '0.73rem', color: '#e4c39b', display: 'flex', alignItems: 'center', gap: '6px', marginTop: '1px' }}>
+                <span className="live-dot" /> Loja Física sincronizada com o site
+              </div>
             </div>
           </div>
-          <div style={{ fontSize: '0.8rem', color: 'var(--admin-muted)', fontWeight: 500 }}>
+          <div style={{ fontSize: '0.8rem', color: 'rgba(250, 247, 245, 0.7)', fontWeight: 500 }}>
             {products.length} produtos cadastrados
           </div>
         </div>

@@ -194,12 +194,12 @@ function MobileNavButton({ active, onClick, icon, label }: { active: boolean; on
         display: 'inline-flex',
         alignItems: 'center',
         gap: '5px',
-        background: active ? 'var(--admin-accent)' : '#f4f4f5',
-        color: active ? '#ffffff' : 'var(--admin-muted)',
+        background: active ? 'linear-gradient(135deg, #e4c39b 0%, #c69a67 100%)' : 'rgba(255, 255, 255, 0.08)',
+        color: active ? '#1a1312' : 'rgba(250, 247, 245, 0.8)',
         border: 'none',
         borderRadius: '8px',
         cursor: 'pointer',
-        fontWeight: 600,
+        fontWeight: active ? 700 : 500,
         fontSize: '0.8rem',
         flexShrink: 0
       }}

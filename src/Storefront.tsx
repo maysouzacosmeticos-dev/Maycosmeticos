@@ -1524,10 +1524,10 @@ export default function Storefront() {
       <footer className="footer" style={{ paddingBottom: cartItemCount > 0 ? '96px' : '2.5rem' }}>
         <div className="footer-inner">
           <div>
-            <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.35rem', fontWeight: 600, color: 'var(--ink-primary)' }}>
+            <div style={{ fontFamily: 'var(--font-serif)', fontSize: '1.45rem', fontWeight: 600, color: '#ffffff' }}>
               May Cosméticos
             </div>
-            <p style={{ marginTop: '4px', fontSize: '0.8rem', color: 'var(--ink-muted)' }}>
+            <p style={{ marginTop: '4px', fontSize: '0.8rem', color: 'rgba(250, 247, 245, 0.72)' }}>
               {storeAddress} · {storeHours}
             </p>
           </div>
@@ -1539,19 +1539,19 @@ export default function Storefront() {
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '5px',
-                background: 'none',
-                border: '1px solid var(--border-hairline)',
+                background: 'rgba(255, 255, 255, 0.06)',
+                border: '1px solid rgba(228, 195, 155, 0.25)',
                 borderRadius: '999px',
                 padding: '6px 12px',
                 fontSize: '0.75rem',
                 fontWeight: 500,
-                color: 'var(--ink-muted)',
+                color: '#e4c39b',
                 cursor: 'pointer'
               }}
             >
               <Lock size={12} /> Gestão &amp; PDV
             </button>
-            <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+            <p style={{ fontSize: '0.78rem', color: 'rgba(250, 247, 245, 0.6)' }}>
               &copy; {new Date().getFullYear()} May Cosméticos. Todos os direitos reservados.
             </p>
           </div>
