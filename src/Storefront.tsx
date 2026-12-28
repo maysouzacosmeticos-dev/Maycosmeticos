@@ -25,7 +25,8 @@ import {
   MapPin,
   Clock,
   Store,
-  Truck
+  Truck,
+  Lock
 } from 'lucide-react';
 
 interface CartItem {
@@ -1435,9 +1436,30 @@ export default function Storefront() {
               {storeAddress} · {storeHours}
             </p>
           </div>
-          <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
-            &copy; {new Date().getFullYear()} May Cosméticos. Todos os direitos reservados.
-          </p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              onClick={() => navigate('/admin')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                background: 'none',
+                border: '1px solid var(--border-hairline)',
+                borderRadius: '999px',
+                padding: '6px 12px',
+                fontSize: '0.75rem',
+                fontWeight: 500,
+                color: 'var(--ink-muted)',
+                cursor: 'pointer'
+              }}
+            >
+              <Lock size={12} /> Gestão &amp; PDV
+            </button>
+            <p style={{ fontSize: '0.78rem', color: 'var(--ink-muted)' }}>
+              &copy; {new Date().getFullYear()} May Cosméticos. Todos os direitos reservados.
+            </p>
+          </div>
         </div>
       </footer>
 

@@ -48,8 +48,8 @@ export function BottomNav() {
         display: 'flex',
         justifyContent: 'space-around',
         paddingBottom: 'env(safe-area-inset-bottom)',
-        zIndex: 1000,
-        boxShadow: '0 -4px 16px rgba(74, 44, 42, 0.08)'
+        zIndex: 1200,
+        boxShadow: '0 -4px 16px rgba(27, 22, 21, 0.08)'
       }}
     >
       <button style={navItemStyle('/pdv')} onClick={() => navigate('/pdv')} aria-current={isActive('/pdv') ? 'page' : undefined}>
