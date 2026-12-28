@@ -415,7 +415,7 @@ export default function PDV() {
                     <img
                       src={product.image || FALLBACK_IMAGE}
                       alt={product.name}
-                      style={{ width: '44px', height: '44px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0 }}
+                      style={{ width: '48px', height: '48px', borderRadius: '8px', objectFit: 'contain', background: '#f8f7f6', border: '1px solid var(--admin-border)', padding: '3px', flexShrink: 0 }}
                       onError={(e) => {
                         if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) e.currentTarget.src = FALLBACK_IMAGE;
                       }}

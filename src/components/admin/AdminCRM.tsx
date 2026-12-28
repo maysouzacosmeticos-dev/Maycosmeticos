@@ -234,7 +234,9 @@ export function AdminCRM({ customers, sales, onUpdate }: Props) {
                     {customer.name} 
                     {(customer.totalDivida || 0) > 0 && <span style={{ background: '#ffebee', color: '#c62828', fontSize: '0.75rem', padding: '3px 8px', borderRadius: '10px' }}>Em Dívida</span>}
                   </h3>
-                  <p style={{ margin: 0, color: '#666', fontSize: '0.9rem' }}>📱 {customer.phone} {customer.address ? `| 🏠 ${customer.address}` : ''}</p>
+                  <p style={{ margin: 0, color: 'var(--admin-muted)', fontSize: '0.84rem' }}>
+                    {customer.phone || 'Sem telefone'}{customer.address ? ` · ${customer.address}` : ''}
+                  </p>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
                   <div style={{ textAlign: 'right', marginRight: '10px' }}>
@@ -281,19 +283,19 @@ export function AdminCRM({ customers, sales, onUpdate }: Props) {
 
                     {/* Área Financeira (Só aparece se houver dívida) */}
                     {(customer.totalDivida || 0) > 0 && (
-                      <div style={{ padding: '20px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '12px', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-                        <h4 style={{ margin: '0 0 15px 0', color: '#991b1b', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                          ⚠️ Dívida em Aberto: R$ {(customer.totalDivida || 0).toFixed(2)}
+                      <div style={{ padding: '16px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '12px' }}>
+                        <h4 style={{ margin: '0 0 12px 0', color: '#991b1b', fontSize: '0.92rem' }} className="tabular-nums">
+                          Saldo em aberto: R$ {(customer.totalDivida || 0).toFixed(2)}
                         </h4>
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                          <a href={`https://wa.me/${customer.phone?.replace(/\D/g,'')}?text=${encodeURIComponent(`Olá ${customer.name?.split(' ')[0]}, vi aqui no meu sistema que ficou um valor pendente de R$ ${(customer.totalDivida||0).toFixed(2)}. Podemos acertar hoje?`)}`} target="_blank" rel="noopener noreferrer" style={{ background: '#25D366', color: '#fff', textDecoration: 'none', padding: '10px 12px', borderRadius: '8px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '5px', flex: '1 1 120px', justifyContent: 'center', fontWeight: 'bold' }}>
-                            <MessageCircle size={16}/> Cobrar no Whats
+                          <a href={`https://wa.me/${customer.phone?.replace(/\D/g,'')}?text=${encodeURIComponent(`Olá ${customer.name?.split(' ')[0]}, vi aqui no meu sistema que ficou um valor pendente de R$ ${(customer.totalDivida||0).toFixed(2)}. Podemos acertar hoje?`)}`} target="_blank" rel="noopener noreferrer" className="admin-btn-secondary" style={{ textDecoration: 'none', color: '#15803d', borderColor: '#bbf7d0', background: '#f0fdf4', flex: '1 1 110px' }}>
+                            <MessageCircle size={15}/> Cobrar
                           </a>
-                          <button onClick={() => quitarDivida(customer)} style={{ background: '#059669', color: '#fff', border: 'none', padding: '10px 12px', borderRadius: '8px', cursor: 'pointer', flex: '1 1 110px', fontWeight: 'bold', fontSize: '0.85rem' }}>
-                            ✅ Quitar Tudo
+                          <button onClick={() => quitarDivida(customer)} className="admin-btn-primary" style={{ flex: '1 1 110px' }}>
+                            Quitar tudo
                           </button>
-                          <button onClick={() => baixarParcialDivida(customer)} style={{ background: '#ed6c02', color: '#fff', border: 'none', padding: '10px 12px', borderRadius: '8px', cursor: 'pointer', flex: '1 1 110px', fontWeight: 'bold', fontSize: '0.85rem' }}>
-                            💵 Baixa Parcial
+                          <button onClick={() => baixarParcialDivida(customer)} className="admin-btn-secondary" style={{ flex: '1 1 110px' }}>
+                            Baixa parcial
                           </button>
                         </div>
                       </div>

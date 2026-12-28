@@ -123,6 +123,7 @@ export default function Storefront() {
   const [selectedCategory, setSelectedCategory] = useState<string>('Todos');
   const [sortOrder, setSortOrder] = useState<'destaques' | 'nome_asc' | 'nome_desc' | 'preco_asc' | 'preco_desc'>('destaques');
   const [searchTerm, setSearchTerm] = useState('');
+  const [visibleCount, setVisibleCount] = useState(24);
 
   // Modal de detalhes
   const [selectedProductDetails, setSelectedProductDetails] = useState<Product | null>(null);
@@ -359,6 +360,12 @@ export default function Storefront() {
   }, [storeProducts]);
 
   const promoProducts = useMemo(() => storeProducts.filter((p) => p.isPromotion), [storeProducts]);
+
+  const heroShowcaseProducts = useMemo(() => {
+    const featured = storeProducts.filter((p) => (p.isFeatured || p.isPromotion) && p.image);
+    const pool = featured.length >= 3 ? featured : storeProducts.filter((p) => p.image);
+    return pool.slice(0, 3);
+  }, [storeProducts]);
 
   const displayProducts = useMemo(() => {
     const base = showPromosOnly ? promoProducts : storeProducts;
@@ -732,16 +739,16 @@ export default function Storefront() {
 
       {/* MAIN */}
       <main className="main-content">
-        {/* HERO EDITORIAL + LOJA FÍSICA */}
+        {/* HERO EDITORIAL DARK LUXURY + MOSAICO VIVO DE PRODUTOS */}
         <section className="hero-editorial">
           <div className="hero-editorial-copy">
             <div className="hero-kicker">
               <span className="live-dot" />
-              {isSyncedLive ? 'Catálogo sincronizado com a loja física' : 'Curadoria de Beleza & Skincare'}
+              {isSyncedLive ? 'Estoque sincronizado ao vivo com a loja física' : 'Curadoria de Beleza & Skincare'}
             </div>
             <h1 className="hero-title">Floresça a sua melhor versão</h1>
             <p className="hero-desc">
-              Cosméticos originais, skincare e perfumaria selecionados para a sua rotina. Compre online e receba em casa ou retire gratuitamente na nossa loja física.
+              Cosméticos originais, skincare e perfumaria selecionados para a sua rotina. Compre online com envio rápido ou retire gratuitamente na nossa loja física.
             </p>
             <div className="hero-cta-row">
               <button
@@ -767,41 +774,109 @@ export default function Storefront() {
             </div>
           </div>
 
-          <div className="hero-store-card">
-            <div>
-              <div style={{ fontSize: '0.72rem', fontWeight: 600, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--accent-bronze)', marginBottom: '6px' }}>
-                Loja Física &amp; Retirada
+          <div className="hero-showcase-panel">
+            {heroShowcaseProducts.length >= 3 && (
+              <div className="hero-collage">
+                <button
+                  type="button"
+                  className="hero-collage-main"
+                  onClick={() => openProductDetails(heroShowcaseProducts[0])}
+                >
+                  <img
+                    src={heroShowcaseProducts[0].image || FALLBACK_IMAGE}
+                    alt={heroShowcaseProducts[0].name}
+                    loading="eager"
+                  />
+                  <div className="hero-collage-caption">
+                    {heroShowcaseProducts[0].name} · R$ {getEffectivePrice(heroShowcaseProducts[0]).toFixed(2)}
+                  </div>
+                </button>
+                <div className="hero-collage-stack">
+                  {heroShowcaseProducts.slice(1, 3).map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="hero-collage-mini"
+                      onClick={() => openProductDetails(item)}
+                    >
+                      <img src={item.image || FALLBACK_IMAGE} alt={item.name} loading="eager" />
+                      <div className="hero-collage-caption">
+                        {item.name} · R$ {getEffectivePrice(item).toFixed(2)}
+                      </div>
+                    </button>
+                  ))}
+                </div>
               </div>
-              <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.55rem', fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.2 }}>
-                Visite nosso espaço ou retire seu pedido grátis
-              </h2>
-            </div>
+            )}
 
-            <div className="hero-store-meta">
-              <div className="hero-store-meta-item">
-                <MapPin size={17} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--ink-primary)' }} />
-                <div>
-                  <strong>Endereço</strong>
-                  <span>{storeAddress}</span>
-                </div>
-              </div>
-              <div className="hero-store-meta-item">
-                <Clock size={17} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--ink-primary)' }} />
-                <div>
-                  <strong>Funcionamento</strong>
-                  <span>{storeHours}</span>
-                </div>
-              </div>
-              <div className="hero-store-meta-item">
-                <ShieldCheck size={17} strokeWidth={1.75} style={{ flexShrink: 0, marginTop: '2px', color: 'var(--ink-primary)' }} />
-                <div>
-                  <strong>Compra segura</strong>
-                  <span>Produtos originais com pagamento via Pix, Cartão ou WhatsApp</span>
-                </div>
-              </div>
+            <div className="hero-store-glass">
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <MapPin size={14} color="#e4c39b" /> {storeAddress}
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <Clock size={14} color="#e4c39b" /> {storeHours}
+              </span>
             </div>
           </div>
         </section>
+
+        {/* TRUST STRIP */}
+        <section className="trust-strip" aria-label="Diferenciais da loja">
+          <div className="trust-strip-item">
+            <div className="trust-strip-icon"><Store size={18} /></div>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>Retire na Loja</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>Grátis no balcão</div>
+            </div>
+          </div>
+          <div className="trust-strip-item">
+            <div className="trust-strip-icon"><QrCode size={18} /></div>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>Pix &amp; Cartão</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>Checkout seguro</div>
+            </div>
+          </div>
+          <div className="trust-strip-item">
+            <div className="trust-strip-icon"><Truck size={18} /></div>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>Entrega Rápida</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>Envio ágil na região</div>
+            </div>
+          </div>
+          <div className="trust-strip-item">
+            <div className="trust-strip-icon"><ShieldCheck size={18} /></div>
+            <div>
+              <div style={{ fontSize: '0.82rem', fontWeight: 600 }}>100% Originais</div>
+              <div style={{ fontSize: '0.73rem', color: 'var(--ink-muted)' }}>Curadoria May</div>
+            </div>
+          </div>
+        </section>
+
+        {/* BANDA CURADA DE OFERTAS */}
+        {!loading && !showPromosOnly && !searchTerm && selectedCategory === 'Todos' && promoProducts.length > 0 && (
+          <section className="curated-band" aria-label="Ofertas em destaque">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '10px', marginBottom: '1.25rem' }}>
+              <div>
+                <div style={{ fontSize: '0.7rem', fontWeight: 700, letterSpacing: '0.14em', textTransform: 'uppercase', color: 'var(--accent-burgundy)', marginBottom: '4px' }}>
+                  Seleção Especial
+                </div>
+                <h2 style={{ fontFamily: 'var(--font-serif)', fontSize: '1.75rem', fontWeight: 600, color: 'var(--ink-primary)', lineHeight: 1.1 }}>
+                  Ofertas da Semana
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPromosOnly(true)}
+                style={{ background: 'none', border: 'none', color: 'var(--ink-primary)', fontWeight: 600, fontSize: '0.84rem', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: '5px', textDecoration: 'underline' }}
+              >
+                Ver todas ({promoProducts.length}) <ArrowRight size={14} />
+              </button>
+            </div>
+            <div className="products-grid">
+              {promoProducts.slice(0, 4).map((product, idx) => renderProductCard(product, idx))}
+            </div>
+          </section>
+        )}
 
         {/* BUSCA, CATEGORIAS E ORDENAÇÃO */}
         <section ref={catalogRef} className="filter-toolbar" aria-label="Busca e filtros">
@@ -924,9 +999,33 @@ export default function Storefront() {
             </button>
           </div>
         ) : (
-          <div className="products-grid">
-            {displayProducts.map((product, idx) => renderProductCard(product, idx))}
-          </div>
+          <>
+            <div className="products-grid">
+              {displayProducts.slice(0, visibleCount).map((product, idx) => renderProductCard(product, idx))}
+            </div>
+
+            {displayProducts.length > visibleCount && (
+              <div style={{ textAlign: 'center', marginTop: '2.25rem' }}>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((prev) => prev + 24)}
+                  style={{
+                    minHeight: '46px',
+                    padding: '0 28px',
+                    borderRadius: '999px',
+                    border: '1px solid var(--ink-primary)',
+                    background: 'transparent',
+                    color: 'var(--ink-primary)',
+                    fontWeight: 600,
+                    fontSize: '0.86rem',
+                    cursor: 'pointer'
+                  }}
+                >
+                  Carregar mais produtos (mostrando {visibleCount} de {displayProducts.length})
+                </button>
+              </div>
+            )}
+          </>
         )}
       </main>
 

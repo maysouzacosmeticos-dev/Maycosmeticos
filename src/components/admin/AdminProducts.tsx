@@ -465,7 +465,7 @@ export function AdminProducts({ productsList, onUpdate, migrateLocalProducts }: 
               <img
                 src={product.image || FALLBACK_IMAGE}
                 alt={product.name}
-                style={{ width: '60px', height: '60px', objectFit: 'cover', borderRadius: '8px', flexShrink: 0 }}
+                style={{ width: '64px', height: '64px', objectFit: 'contain', background: '#f8f7f6', border: '1px solid var(--admin-border)', padding: '4px', borderRadius: '10px', flexShrink: 0 }}
                 onError={(e) => {
                   if (!e.currentTarget.src.endsWith(FALLBACK_IMAGE)) e.currentTarget.src = FALLBACK_IMAGE;
                 }}

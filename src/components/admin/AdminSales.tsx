@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Package, CheckCircle, Trash2, Edit2, DollarSign, Plus, MessageCircle, Image as ImageIcon, X, RotateCcw } from 'lucide-react';
+import { CheckCircle, Trash2, Edit2, DollarSign, Plus, MessageCircle, Image as ImageIcon, X, RotateCcw } from 'lucide-react';
 import { doc, updateDoc, increment, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { sendDigitalPaymentReceipt } from '../../utils/generatePaymentReceipt';
@@ -447,134 +447,150 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
-        <h2 style={{ margin: 0, display: 'flex', alignItems: 'center', gap: '10px' }}>
-          <Package /> Gestão de Vendas & Crediário
-        </h2>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+      <div className="admin-page-header" style={{ marginBottom: 0 }}>
+        <div>
+          <h2 className="admin-page-title">Pedidos &amp; Vendas</h2>
+          <p style={{ margin: '2px 0 0', fontSize: '0.84rem', color: 'var(--admin-muted)' }}>
+            Acompanhe pedidos online, vendas do PDV e crediário em tempo real.
+          </p>
+        </div>
         {pendingCount > 0 && (
-          <span style={{ background: '#FF9800', color: 'white', padding: '5px 12px', borderRadius: '20px', fontSize: '0.9rem', fontWeight: 'bold' }}>
-            {pendingCount} Pendentes / A Prazo
+          <span style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', padding: '5px 12px', borderRadius: '999px', fontSize: '0.8rem', fontWeight: 600 }}>
+            {pendingCount} pendente(s) / a prazo
           </span>
         )}
       </div>
 
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
-        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
           <FilterButton active={filter === 'todos'} onClick={() => setFilter('todos')}>Todos</FilterButton>
-          <FilterButton active={filter === 'crediario'} onClick={() => setFilter('crediario')}>A Prazo / Crediário</FilterButton>
+          <FilterButton active={filter === 'crediario'} onClick={() => setFilter('crediario')}>Crediário</FilterButton>
           <FilterButton active={filter === 'pendente'} onClick={() => setFilter('pendente')}>Pendentes</FilterButton>
           <FilterButton active={filter === 'parcial'} onClick={() => setFilter('parcial')}>Parciais</FilterButton>
           <FilterButton active={filter === 'pago'} onClick={() => setFilter('pago')}>Concluídos</FilterButton>
         </div>
-        
-        <div style={{ display: 'flex', alignItems: 'center', background: '#fff', padding: '5px 15px', borderRadius: '25px', boxShadow: 'var(--shadow-card)', flex: '1 1 200px', maxWidth: '300px' }}>
-          <input 
-            type="text" 
-            placeholder="Buscar por cliente ou telefone..." 
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            style={{ border: 'none', background: 'transparent', padding: '8px', width: '100%', outline: 'none' }}
-          />
-        </div>
+
+        <input
+          type="text"
+          placeholder="Buscar por cliente ou telefone..."
+          value={searchTerm}
+          onChange={(e) => setSearchTerm(e.target.value)}
+          className="admin-input"
+          style={{ width: 'auto', minWidth: '240px', maxWidth: '300px' }}
+        />
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
         {filteredSales.length === 0 ? (
-          <p style={{ textAlign: 'center', color: '#888', padding: '20px' }}>Nenhum pedido encontrado.</p>
+          <div className="admin-card" style={{ textAlign: 'center', color: 'var(--admin-muted)' }}>
+            Nenhum pedido encontrado.
+          </div>
         ) : filteredSales.map(sale => {
           const amountPaid = sale.amountPaid !== undefined ? sale.amountPaid : (sale.status === 'pago' ? sale.total : 0);
           const remaining = Math.max(0, sale.total - amountPaid);
           const isPendingOrCrediario = remaining > 0 || sale.status !== 'pago';
+          const statusStyle =
+            sale.status === 'pago'
+              ? { bg: '#ecfdf5', color: '#065f46', border: '#a7f3d0', label: 'Pago' }
+              : sale.status === 'parcial'
+                ? { bg: '#fffbeb', color: '#92400e', border: '#fde68a', label: 'Parcial' }
+                : { bg: '#fef2f2', color: '#991b1b', border: '#fecaca', label: 'Pendente' };
 
           return (
-            <div key={sale.id} style={{ background: '#fff', padding: '20px', borderRadius: '12px', boxShadow: 'var(--shadow-card)', borderLeft: `5px solid ${sale.status === 'pago' ? '#4CAF50' : (sale.status === 'parcial' ? '#FF9800' : '#e65100')}` }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '10px' }}>
+            <div key={sale.id} className="admin-card" style={{ padding: '18px 20px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
                 <div>
-                  <h3 style={{ margin: '0 0 5px 0', fontSize: '1.2rem', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    {sale.customerName || 'Cliente Online'}
-                    {sale.method === 'A Prazo' && <span style={{ background: '#fff3e0', color: '#e65100', fontSize: '0.75rem', padding: '2px 8px', borderRadius: '10px' }}>CREDIÁRIO</span>}
-                  </h3>
-                  <p style={{ margin: 0, color: '#666', fontSize: '0.9rem' }}>📅 {new Date(sale.date).toLocaleString('pt-BR')} | 📱 {sale.customerPhone || 'Não informado'}</p>
-                  <p style={{ margin: '5px 0', fontWeight: 'bold', fontSize: '1.1rem', color: 'var(--color-gold-dark)' }}>
-                    R$ {sale.total.toFixed(2)} <span style={{fontSize: '0.9rem', fontWeight: 'normal', color: '#888'}}>via {sale.method || 'Online'}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '4px' }}>
+                    <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 600, color: 'var(--admin-ink)' }}>
+                      {sale.customerName || 'Cliente Online'}
+                    </h3>
+                    <span style={{ background: statusStyle.bg, color: statusStyle.color, border: `1px solid ${statusStyle.border}`, fontSize: '0.72rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px' }}>
+                      {statusStyle.label}
+                    </span>
+                    {sale.method === 'A Prazo' && (
+                      <span style={{ background: '#f4f4f5', color: '#3f3f46', fontSize: '0.72rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px' }}>
+                        Crediário
+                      </span>
+                    )}
+                    {sale.deliveryType === 'retirada' && (
+                      <span style={{ background: '#f3ede8', color: '#7a5733', fontSize: '0.72rem', fontWeight: 600, padding: '2px 8px', borderRadius: '999px' }}>
+                        Retirada na Loja
+                      </span>
+                    )}
+                  </div>
+                  <p style={{ margin: 0, color: 'var(--admin-muted)', fontSize: '0.82rem' }}>
+                    {new Date(sale.date).toLocaleString('pt-BR')} · {sale.customerPhone || 'Sem telefone'} · {sale.source || 'Online'}
+                  </p>
+                  <p style={{ margin: '6px 0 0', fontWeight: 700, fontSize: '1.05rem', color: 'var(--admin-ink)' }} className="tabular-nums">
+                    R$ {sale.total.toFixed(2)}{' '}
+                    <span style={{ fontSize: '0.82rem', fontWeight: 500, color: 'var(--admin-muted)' }}>via {sale.method || 'Online'}</span>
                   </p>
 
                   {isPendingOrCrediario && (
-                    <div style={{ background: '#fff3e0', padding: '6px 10px', borderRadius: '6px', marginTop: '6px', fontSize: '0.85rem', color: '#e65100', display: 'inline-flex', gap: '12px', flexWrap: 'wrap' }}>
+                    <div style={{ background: '#fffbeb', border: '1px solid #fde68a', padding: '5px 10px', borderRadius: '8px', marginTop: '8px', fontSize: '0.8rem', color: '#92400e', display: 'inline-flex', gap: '12px', flexWrap: 'wrap' }} className="tabular-nums">
                       <span>Pago: <strong>R$ {amountPaid.toFixed(2)}</strong></span>
-                      <span>Falta Pagar: <strong>R$ {remaining.toFixed(2)}</strong></span>
+                      <span>Restante: <strong>R$ {remaining.toFixed(2)}</strong></span>
                     </div>
                   )}
                 </div>
-                
+
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-                  <button 
-                    onClick={() => handleSendConfirmedReceipt(sale)} 
-                    title="Enviar extrato/comprovante do pedido no WhatsApp" 
-                    style={{ background: '#25D366', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  <button
+                    onClick={() => handleSendConfirmedReceipt(sale)}
+                    title="Enviar extrato no WhatsApp"
+                    className="admin-btn-secondary"
+                    style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem', color: '#15803d', borderColor: '#bbf7d0', background: '#f0fdf4' }}
                   >
-                    <MessageCircle size={15} /> Enviar Whats
+                    <MessageCircle size={14} /> WhatsApp
                   </button>
 
                   {sale.status === 'pendente' && (
-                    <button 
-                      onClick={() => handleConfirmOrder(sale)} 
-                      title="Confirmar pedido e notificar cliente no WhatsApp" 
-                      style={{ background: '#0284c7', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+                    <button
+                      onClick={() => handleConfirmOrder(sale)}
+                      className="admin-btn-primary"
+                      style={{ height: '34px', padding: '0 12px', fontSize: '0.78rem' }}
                     >
-                      <CheckCircle size={15} /> Confirmar Pedido
+                      <CheckCircle size={14} /> Confirmar
                     </button>
                   )}
 
                   {isPendingOrCrediario ? (
                     <>
-                      <button onClick={() => handleBaixaTotal(sale)} title="Quitar total da venda" style={{ background: '#2e7d32', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <CheckCircle size={15} /> Baixa Total
+                      <button onClick={() => handleBaixaTotal(sale)} className="admin-btn-secondary" style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem' }}>
+                        <CheckCircle size={14} /> Baixa Total
                       </button>
-                      <button onClick={() => handleBaixaParcial(sale)} title="Dar baixa parcial" style={{ background: '#ed6c02', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                        <DollarSign size={15} /> Baixa Parcial
+                      <button onClick={() => handleBaixaParcial(sale)} className="admin-btn-secondary" style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem' }}>
+                        <DollarSign size={14} /> Parcial
                       </button>
-                      <button 
-                        onClick={() => handleOpenReceiptModal(sale, false)} 
-                        title="Gerar recibo parcial em imagem com débito restante" 
-                        style={{ background: '#059669', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <ImageIcon size={15} /> Recibo Parcial
+                      <button onClick={() => handleOpenReceiptModal(sale, false)} className="admin-btn-secondary" style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem' }}>
+                        <ImageIcon size={14} /> Recibo
                       </button>
                     </>
                   ) : (
                     <>
-                      <button 
-                        onClick={() => handleRevertToCrediario(sale)} 
-                        title="Reverter baixa total e retornar venda para A Prazo (Crediário)" 
-                        style={{ background: '#fff3e0', color: '#e65100', border: '1px solid #ffe0b2', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <RotateCcw size={15} /> Reverter Baixa
+                      <button onClick={() => handleRevertToCrediario(sale)} className="admin-btn-secondary" style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem' }}>
+                        <RotateCcw size={14} /> Reverter
                       </button>
-                      <button 
-                        onClick={() => handleOpenReceiptModal(sale, true)} 
-                        title="Gerar cupom de desconto & recibo em imagem" 
-                        style={{ background: '#059669', color: '#fff', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}
-                      >
-                        <ImageIcon size={15} /> 🎁 Cupom & Recibo
+                      <button onClick={() => handleOpenReceiptModal(sale, true)} className="admin-btn-secondary" style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem' }}>
+                        <ImageIcon size={14} /> Cupom &amp; Recibo
                       </button>
                     </>
                   )}
-                  <button onClick={() => startEditing(sale)} title="Editar pedido completo" style={{ background: '#e3f2fd', color: '#1565c0', border: 'none', padding: '8px 12px', borderRadius: '8px', cursor: 'pointer', fontWeight: 'bold', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Edit2 size={16} /> Alterar Pedido
+                  <button onClick={() => startEditing(sale)} className="admin-btn-secondary" style={{ height: '34px', padding: '0 10px', fontSize: '0.78rem' }}>
+                    <Edit2 size={14} /> Editar
                   </button>
-                  <button onClick={() => handleDeleteSale(sale)} title="Excluir nota" style={{ background: '#ffebee', color: '#c62828', border: 'none', padding: '8px', borderRadius: '8px', cursor: 'pointer' }}>
-                    <Trash2 size={16} />
+                  <button onClick={() => handleDeleteSale(sale)} title="Excluir nota" className="admin-btn-secondary" style={{ height: '34px', width: '34px', padding: 0, color: '#b91c1c', borderColor: '#fecaca', background: '#fef2f2' }}>
+                    <Trash2 size={14} />
                   </button>
                 </div>
               </div>
 
-              <div style={{ marginTop: '15px', padding: '15px', background: '#f9f9f9', borderRadius: '10px', border: editingSaleId === sale.id ? '2px solid var(--color-gold)' : '1px solid #eee' }}>
+              <div style={{ marginTop: '14px', padding: '12px 14px', background: 'var(--admin-bg)', borderRadius: '10px', border: editingSaleId === sale.id ? '1.5px solid var(--admin-accent)' : '1px solid var(--admin-border)' }}>
                 {editingSaleId === sale.id ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-                    <h4 style={{ margin: 0, color: 'var(--color-gold-dark)', fontSize: '1rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                      ✏️ Editando Dados e Itens do Pedido
+                    <h4 style={{ margin: 0, color: 'var(--admin-ink)', fontSize: '0.92rem' }}>
+                      Editando dados e itens do pedido
                     </h4>
 
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', background: '#fff', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>

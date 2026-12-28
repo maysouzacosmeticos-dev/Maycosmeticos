@@ -88,10 +88,17 @@ export default function Admin() {
     <div className="admin-shell">
       {/* Sidebar Desktop */}
       <aside className="admin-sidebar">
-        <div className="admin-brand">
-          <div className="admin-brand-title">May Cosméticos</div>
-          <div className="admin-brand-sub">
-            <span className="live-dot" /> Tempo real · Física + Online
+        <div className="admin-brand" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+          <img
+            src="/logo.jpeg"
+            alt="May Cosméticos"
+            style={{ width: '38px', height: '38px', borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--accent-bronze-light)', flexShrink: 0 }}
+          />
+          <div>
+            <div className="admin-brand-title" style={{ fontSize: '1.25rem' }}>May Cosméticos</div>
+            <div className="admin-brand-sub">
+              <span className="live-dot" /> Física + Online
+            </div>
           </div>
         </div>
 
