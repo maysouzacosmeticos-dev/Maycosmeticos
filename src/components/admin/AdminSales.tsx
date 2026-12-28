@@ -1,10 +1,9 @@
 import { useState } from 'react';
 import { Package, CheckCircle, Trash2, Edit2, DollarSign, Plus, MessageCircle, Image as ImageIcon, X, RotateCcw } from 'lucide-react';
-import { doc, updateDoc, increment, deleteDoc } from 'firebase/firestore';
+import { doc, updateDoc, increment, deleteDoc, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase';
 import { sendDigitalPaymentReceipt } from '../../utils/generatePaymentReceipt';
 import { Receipt } from '../Receipt';
-import html2canvas from 'html2canvas';
 
 interface Props {
   sales: any[];
@@ -58,10 +57,39 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
   const handleConfirmOrder = async (sale: any) => {
     if (window.confirm(`Confirmar o pedido de ${sale.customerName || 'Cliente'} e enviar mensagem de confirmação no WhatsApp?`)) {
       try {
-        await updateDoc(doc(db, "sales", sale.id), { status: 'pago' });
+        const batch = writeBatch(db);
+        const alreadyPaid = sale.status === 'pago';
+        const amountPaidSoFar = sale.amountPaid !== undefined ? sale.amountPaid : 0;
+        const remaining = Math.max(0, (sale.total || 0) - amountPaidSoFar);
+
+        batch.update(doc(db, "sales", sale.id), {
+          status: 'pago',
+          amountPaid: sale.total || 0,
+          paidAt: new Date().toISOString()
+        });
+
+        // Se era pedido online pendente que ainda não deu baixa em estoque/CRM
+        if (!alreadyPaid) {
+          if (sale.customerId && remaining > 0) {
+            batch.update(doc(db, "customers", sale.customerId), {
+              totalGasto: increment(remaining),
+              ...(sale.method === 'A Prazo' ? { totalDivida: increment(-remaining) } : {})
+            });
+          }
+          if (sale.source === 'Online' && Array.isArray(sale.items)) {
+            for (const item of sale.items) {
+              if (item.id && item.quantity > 0) {
+                batch.update(doc(db, "products", item.id), { stock: increment(-item.quantity) });
+              }
+            }
+          }
+        }
+
+        await batch.commit();
         onUpdate();
         handleSendConfirmedReceipt(sale);
       } catch (e) {
+        console.error(e);
         alert("Erro ao confirmar pedido.");
       }
     }
@@ -101,6 +129,7 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
     elem.style.zIndex = '99999';
 
     try {
+      const { default: html2canvas } = await import('html2canvas');
       const canvas = await html2canvas(elem, {
         scale: 2,
         useCORS: true,
@@ -158,7 +187,7 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
         const cleanPhone = customerPhone.replace(/\D/g, '');
         if (cleanPhone) {
           setTimeout(() => {
-            window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(`Olá ${customerName}, a imagem do seu cupom de compra da May Cosméticos foi gerada! 🌸`)}`, '_blank');
+            window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(`Olá ${customerName}, a imagem do seu cupom de compra da May Cosméticos foi gerada! 🌸`)}`, '_blank', 'noopener,noreferrer');
           }, 800);
         } else {
           alert("Imagem do cupom baixada!");
@@ -187,7 +216,7 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
 
     const cleanPhone = customerPhone.replace(/\D/g, '');
     if (cleanPhone) {
-      window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+      window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
     } else {
       navigator.clipboard.writeText(msg).catch(() => {});
       alert(`Comprovante formatado!\n\n${msg}\n\n(Copiado para a área de transferência).`);
@@ -267,13 +296,47 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
   };
 
   const handleDeleteSale = async (sale: any) => {
-    if (window.confirm('Deseja realmente apagar/cancelar esta venda do histórico?')) {
+    if (window.confirm('Deseja realmente apagar/cancelar esta venda? O estoque e o saldo do cliente serão estornados automaticamente.')) {
       try {
-        await deleteDoc(doc(db, "sales", sale.id));
+        const batch = writeBatch(db);
+        batch.delete(doc(db, "sales", sale.id));
+
+        // Estornar estoque (se venda já teve saída: PDV ou Online paga)
+        if ((sale.source === 'PDV' || sale.status === 'pago') && Array.isArray(sale.items)) {
+          for (const item of sale.items) {
+            if (item.id && item.quantity > 0) {
+              batch.update(doc(db, "products", item.id), { stock: increment(item.quantity) });
+            }
+          }
+        }
+
+        // Estornar saldo no CRM do cliente
+        if (sale.customerId) {
+          const paid = sale.amountPaid !== undefined ? sale.amountPaid : (sale.status === 'pago' ? (sale.total || 0) : 0);
+          const debt = Math.max(0, (sale.total || 0) - paid);
+          const custUpdates: Record<string, any> = {};
+          if (paid > 0) custUpdates.totalGasto = increment(-paid);
+          if (debt > 0 && (sale.method === 'A Prazo' || sale.status === 'parcial')) {
+            custUpdates.totalDivida = increment(-debt);
+          }
+          if (Object.keys(custUpdates).length > 0) {
+            batch.update(doc(db, "customers", sale.customerId), custUpdates);
+          }
+        }
+
+        await batch.commit();
         onUpdate();
-        alert('Venda apagada com sucesso.');
+        alert('Venda cancelada com estorno de estoque e financeiro concluído.');
       } catch (e) {
-        alert('Erro ao apagar venda.');
+        console.error(e);
+        // Fallback caso algum documento relacionado não exista mais
+        try {
+          await deleteDoc(doc(db, "sales", sale.id));
+          onUpdate();
+          alert('Venda apagada com sucesso.');
+        } catch {
+          alert('Erro ao apagar venda.');
+        }
       }
     }
   };
@@ -315,6 +378,7 @@ export function AdminSales({ sales, productsList = [], onUpdate }: Props) {
         id: product.id,
         name: product.name,
         price: product.isPromotion && product.promotionalPrice ? product.promotionalPrice : product.price,
+        cost: Number(product.cost) || 0,
         quantity: 1
       }]);
     }

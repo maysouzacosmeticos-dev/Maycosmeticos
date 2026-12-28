@@ -4,6 +4,10 @@ export interface Product {
   price: number;
   image: string;
   description: string;
+  category?: string;
+  brand?: string;
+  expiryDate?: string;
+  batchCode?: string;
   barcode?: string;
   stock?: number;
   cost?: number;

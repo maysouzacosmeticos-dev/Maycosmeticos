@@ -1,7 +1,6 @@
 import { getApps, initializeApp, cert } from 'firebase-admin/app';
 import { getFirestore, FieldValue } from 'firebase-admin/firestore';
 
-// Initialize Firebase Admin if not already initialized
 let firebaseConfig;
 try {
   if (process.env.FIREBASE_SERVICE_ACCOUNT) {
@@ -23,102 +22,155 @@ if (!getApps().length && firebaseConfig) {
 
 const db = getApps().length ? getFirestore() : null;
 
+async function getTelegramConfig() {
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+    return {
+      telegramToken: process.env.TELEGRAM_BOT_TOKEN,
+      telegramChatId: process.env.TELEGRAM_CHAT_ID
+    };
+  }
+  if (!db) return null;
+  const privateSnap = await db.collection("settings_private").doc("telegram").get();
+  if (privateSnap.exists) {
+    const data = privateSnap.data();
+    if (data?.telegramToken && data?.telegramChatId) return data;
+  }
+  const legacySnap = await db.collection("settings").doc("store").get();
+  if (legacySnap.exists) {
+    const data = legacySnap.data();
+    if (data?.telegramToken && data?.telegramChatId) return data;
+  }
+  return null;
+}
+
+async function verifyInfinitePayOrder(orderNsu, transactionNsu, slug) {
+  if (!transactionNsu && !slug) return false;
+  try {
+    const handle = process.env.INFINITEPAY_HANDLE || "maycosmeticos26";
+    const res = await fetch("https://api.infinitepay.io/invoices/public/checkout/payment_check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        handle,
+        order_nsu: orderNsu,
+        transaction_nsu: transactionNsu,
+        slug
+      })
+    });
+    if (!res.ok) return false;
+    const data = await res.json();
+    return Boolean(data?.paid === true || data?.success === true);
+  } catch (e) {
+    console.error("InfinitePay verification error:", e);
+    return false;
+  }
+}
+
 export default async function handler(req, res) {
-  // Only allow POST
   if (req.method !== 'POST') {
     return res.status(405).json({ error: 'Method Not Allowed' });
   }
 
   if (!db) {
-    return res.status(500).json({ error: 'Missing FIREBASE_SERVICE_ACCOUNT variable.' });
+    return res.status(500).json({ error: 'Serviço indisponível.' });
   }
 
   try {
-    const payload = req.body;
-    console.log("Received InfinitePay Webhook:", payload);
-
-    // Assuming the webhook payload contains the order_nsu (our saleId) and a status field.
-    // InfinitePay usually sends `metadata.order_nsu` or similar. Let's try to extract it robustly.
-    const saleId = payload.order_nsu || payload.metadata?.order_nsu || payload.id;
-    const status = payload.status || payload.state; // e.g., 'approved', 'paid'
-    
-    // Notification Function
-    const sendTelegramNotification = async (message) => {
-      try {
-        const settingsSnap = await db.collection("settings").doc("store").get();
-        if (settingsSnap.exists) {
-          const { telegramToken, telegramChatId } = settingsSnap.data();
-          if (telegramToken && telegramChatId) {
-            await fetch(`https://api.telegram.org/bot${telegramToken}/sendMessage`, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                chat_id: telegramChatId,
-                text: message,
-                parse_mode: 'Markdown'
-              })
-            });
-          }
-        }
-      } catch (e) {
-        console.error("Erro ao enviar notificação do Telegram:", e);
+    // 1. Verificação opcional de segredo do webhook via header ou query
+    const expectedSecret = process.env.INFINITEPAY_WEBHOOK_SECRET;
+    if (expectedSecret) {
+      const provided = req.headers['x-webhook-secret'] || req.query?.secret;
+      if (provided !== expectedSecret) {
+        return res.status(401).json({ error: 'Unauthorized webhook' });
       }
-    };
-    
-    // Check if it's a successful payment
-    const isPaid = status === 'approved' || status === 'paid' || status === 'settled';
+    }
 
-    if (!saleId) {
+    const payload = req.body || {};
+    const saleId = payload.order_nsu || payload.metadata?.order_nsu || payload.id;
+    const status = payload.status || payload.state;
+    const transactionNsu = payload.transaction_nsu || payload.metadata?.transaction_nsu;
+    const slug = payload.slug || payload.invoice_slug;
+
+    if (!saleId || typeof saleId !== 'string') {
       return res.status(400).json({ error: 'Missing order ID in webhook' });
     }
 
-    if (isPaid) {
-      const saleRef = db.collection('sales').doc(saleId);
-      
-      // Use a transaction to ensure we only deduct stock once
-      await db.runTransaction(async (transaction) => {
-        const saleDoc = await transaction.get(saleRef);
-        
-        if (!saleDoc.exists) {
-          throw new Error("Sale not found");
-        }
-        
-        const saleData = saleDoc.data();
-        
-        // If already paid, do nothing
-        if (saleData.status === 'pago') {
-          return;
-        }
+    const isPaidStatus = status === 'approved' || status === 'paid' || status === 'settled' || payload.paid === true;
+    if (!isPaidStatus) {
+      return res.status(200).json({ received: true, ignored: true });
+    }
 
-        // 1. Mark sale as paid
-        transaction.update(saleRef, {
-          status: 'pago',
-          amountPaid: saleData.total || 0,
-          paidAt: new Date().toISOString()
-        });
+    // 2. Validação server-to-server com InfinitePay quando não há segredo explícito
+    if (!expectedSecret) {
+      const verified = await verifyInfinitePayOrder(saleId, transactionNsu, slug);
+      if (!verified) {
+        console.warn(`Webhook rejeitado: pagamento não confirmado pela InfinitePay para saleId=${saleId}`);
+        return res.status(403).json({ error: 'Payment could not be verified with provider' });
+      }
+    }
 
-        // 2. Deduct inventory for each item
-        if (saleData.items && Array.isArray(saleData.items)) {
-          for (const item of saleData.items) {
+    const saleRef = db.collection('sales').doc(saleId);
+    let wasUpdated = false;
+
+    await db.runTransaction(async (transaction) => {
+      const saleDoc = await transaction.get(saleRef);
+      if (!saleDoc.exists) {
+        throw new Error("Sale not found");
+      }
+
+      const saleData = saleDoc.data();
+      if (saleData.status === 'pago') {
+        return;
+      }
+
+      const paidAmount = Number(saleData.total) || 0;
+
+      transaction.update(saleRef, {
+        status: 'pago',
+        amountPaid: paidAmount,
+        paidAt: new Date().toISOString(),
+        transactionNsu: transactionNsu || null
+      });
+
+      if (saleData.customerId) {
+        const customerRef = db.collection('customers').doc(saleData.customerId);
+        transaction.set(customerRef, {
+          totalGasto: FieldValue.increment(paidAmount),
+          lastPurchase: new Date().toISOString()
+        }, { merge: true });
+      }
+
+      if (saleData.items && Array.isArray(saleData.items)) {
+        for (const item of saleData.items) {
+          if (item.id && Number(item.quantity) > 0) {
             const productRef = db.collection('products').doc(item.id);
-            // using increment to subtract the quantity safely
             transaction.update(productRef, {
-              stock: FieldValue.increment(-item.quantity)
+              stock: FieldValue.increment(-Number(item.quantity))
             });
           }
         }
-      });
-      
-      console.log(`Sale ${saleId} marked as paid and stock deducted.`);
-      await sendTelegramNotification(`✅ *Pagamento Confirmado (Cartão)*\nO pedido \`${saleId}\` foi pago com sucesso.\nO estoque já foi atualizado.`);
+      }
+
+      wasUpdated = true;
+    });
+
+    if (wasUpdated) {
+      const cfg = await getTelegramConfig();
+      if (cfg?.telegramToken && cfg?.telegramChatId) {
+        await fetch(`https://api.telegram.org/bot${cfg.telegramToken}/sendMessage`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            chat_id: cfg.telegramChatId,
+            text: `✅ Pagamento Confirmado (Cartão)\nPedido: ${saleId}\nEstoque e CRM atualizados automaticamente.`
+          })
+        }).catch(() => {});
+      }
     }
 
-    // Always return 200 OK to the webhook provider so they don't retry
-    return res.status(200).json({ received: true });
+    return res.status(200).json({ received: true, updated: wasUpdated });
   } catch (error) {
     console.error("Webhook Error:", error);
-    // Still returning 200 is sometimes safer if the error is our fault (e.g. sale not found), 
-    // but 500 will make InfinitePay retry if that's preferred.
     return res.status(500).json({ error: "Internal Server Error" });
   }
 }

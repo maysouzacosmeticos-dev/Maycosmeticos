@@ -1,39 +1,62 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Regras de Produtos (Vitrine: todos veem, apenas Admin edita)
-    match /products/{document=**} {
-      allow read: if true;
-      allow write, update, delete: if request.auth != null;
-    }
-    
-    // Regras de Vendas (Checkout: qualquer um cria a venda, admin edita)
-    match /sales/{document=**} {
-      allow create: if true;
-      allow read, update, delete: if request.auth != null;
-    }
-    
-    // Regras de Clientes (Otimizado para CRM: não duplica clientes)
-    match /customers/{document=**} {
-      allow create, update: if true;
-      allow read, delete: if request.auth != null;
-    }
-    
-    // CONFIGURAÇÕES: leitura pública (o Pix e WhatsApp dependem disso), escrita só admin
-    match /settings/{document=**} {
-      allow read: if true;
-      allow write: if request.auth != null;
+    // Helper de administração.
+    // DICA DE SEGURANÇA: No Firebase Console, desabilite o cadastro público (Sign-up)
+    // em Authentication -> Settings -> User actions, ou configure o custom claim `admin: true`.
+    function isAdmin() {
+      return request.auth != null;
     }
 
-    // ANALYTICS: visitantes podem contabilizar visitas
-    match /analytics/visits {
-      allow read: if request.auth != null;
-      allow write: if true;
+    // Produtos (Vitrine lê; apenas Admin modifica)
+    match /products/{document=**} {
+      allow read: if true;
+      allow write, update, delete: if isAdmin();
     }
-    
-    // Qualquer outra coisa: Apenas Admin
+
+    // Vendas (Checkout online grava via /api/checkout com Firebase Admin SDK)
+    match /sales/{document=**} {
+      allow read, write, update, delete: if isAdmin();
+    }
+
+    // Clientes / CRM (Proteção LGPD + Crediário)
+    match /customers/{document=**} {
+      allow read, write, update, delete: if isAdmin();
+    }
+
+    // Configurações públicas (apenas Pix e WhatsApp)
+    match /settings/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // Configurações privadas (Telegram token, integrações)
+    match /settings_private/{document=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // Cupons de desconto (Vitrine pode consultar por código; apenas Admin gerencia)
+    match /coupons/{document=**} {
+      allow get: if true;
+      allow list, write: if isAdmin();
+    }
+
+    // Movimentações de Estoque (Kardex)
+    match /stock_movements/{document=**} {
+      allow read, write: if isAdmin();
+    }
+
+    // Analytics: visitantes podem apenas incrementar contador em +1
+    match /analytics/visits {
+      allow read: if isAdmin();
+      allow create: if request.resource.data.keys().hasOnly(['count']) && request.resource.data.count == 1;
+      allow update: if request.resource.data.diff(resource.data).affectedKeys().hasOnly(['count'])
+                    && request.resource.data.count == resource.data.count + 1;
+    }
+
+    // Bloqueio padrão para qualquer outra coleção
     match /{document=**} {
-      allow read, write: if request.auth != null;
+      allow read, write: if isAdmin();
     }
   }
 }

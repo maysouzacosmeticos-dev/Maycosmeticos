@@ -1,5 +1,3 @@
-import html2canvas from 'html2canvas';
-
 export const shareReceiptToWhatsApp = async (elementId: string = 'receipt-container', customerName: string) => {
   const element = document.getElementById(elementId);
   if (!element) {
@@ -9,6 +7,7 @@ export const shareReceiptToWhatsApp = async (elementId: string = 'receipt-contai
   }
 
   try {
+    const { default: html2canvas } = await import('html2canvas');
     // Make the element briefly visible for html2canvas to capture it properly
     const originalLeft = element.style.left;
     element.style.left = '0';

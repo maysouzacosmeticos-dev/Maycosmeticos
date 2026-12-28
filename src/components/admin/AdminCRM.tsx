@@ -286,7 +286,7 @@ export function AdminCRM({ customers, sales, onUpdate }: Props) {
                           ⚠️ Dívida em Aberto: R$ {(customer.totalDivida || 0).toFixed(2)}
                         </h4>
                         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                          <a href={`https://wa.me/${customer.phone?.replace(/\D/g,'')}?text=Olá ${customer.name?.split(' ')[0]}, vi aqui no meu sistema que ficou um valor pendente de R$ ${(customer.totalDivida||0).toFixed(2)}. Podemos acertar hoje?`} target="_blank" rel="noreferrer" style={{ background: '#25D366', color: '#fff', textDecoration: 'none', padding: '10px 12px', borderRadius: '8px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '5px', flex: '1 1 120px', justifyContent: 'center', fontWeight: 'bold' }}>
+                          <a href={`https://wa.me/${customer.phone?.replace(/\D/g,'')}?text=${encodeURIComponent(`Olá ${customer.name?.split(' ')[0]}, vi aqui no meu sistema que ficou um valor pendente de R$ ${(customer.totalDivida||0).toFixed(2)}. Podemos acertar hoje?`)}`} target="_blank" rel="noopener noreferrer" style={{ background: '#25D366', color: '#fff', textDecoration: 'none', padding: '10px 12px', borderRadius: '8px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '5px', flex: '1 1 120px', justifyContent: 'center', fontWeight: 'bold' }}>
                             <MessageCircle size={16}/> Cobrar no Whats
                           </a>
                           <button onClick={() => quitarDivida(customer)} style={{ background: '#059669', color: '#fff', border: 'none', padding: '10px 12px', borderRadius: '8px', cursor: 'pointer', flex: '1 1 110px', fontWeight: 'bold', fontSize: '0.85rem' }}>

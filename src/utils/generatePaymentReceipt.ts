@@ -26,7 +26,7 @@ export const sendDigitalPaymentReceipt = (
   msg += `\n*Agradecemos a sua preferência!* 💖`;
 
   if (cleanPhone) {
-    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');
+    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener,noreferrer');
   } else {
     navigator.clipboard.writeText(msg).catch(() => {});
     alert(`Recibo Digital Gerado com Sucesso! (Copiado para área de transferência):\n\n` + msg);

@@ -1,15 +1,37 @@
 import { useState, useEffect, useRef } from 'react';
-import { collection, getDocs, addDoc, updateDoc, doc, getDoc, increment } from 'firebase/firestore';
-import { db, auth } from './firebase';
-import { onAuthStateChanged } from 'firebase/auth';
+import { collection, getDocs, addDoc, updateDoc, doc, getDoc, increment, writeBatch } from 'firebase/firestore';
+import { db } from './firebase';
 import type { Product } from './data/products';
-import { Html5Qrcode } from 'html5-qrcode';
 import { generatePixPayload } from './utils/generatePix';
 import { Receipt } from './components/Receipt';
 import { shareReceiptToWhatsApp } from './utils/generateReceipt';
 import { Search, Camera, Trash2, Plus, Minus, CreditCard, Banknote, Smartphone, Calendar } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { BottomNav } from './components/BottomNav';
+
+const getEffectivePrice = (product: Product) =>
+  product.isPromotion && product.promotionalPrice && product.promotionalPrice > 0
+    ? product.promotionalPrice
+    : product.price;
+
+const playBeep = () => {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 1046;
+    gain.gain.value = 0.08;
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.09);
+  } catch {
+    // Ignorar se áudio bloqueado
+  }
+};
 
 export default function PDV() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -26,20 +48,11 @@ export default function PDV() {
   const [customerPhone, setCustomerPhone] = useState('');
   const [customerAddress, setCustomerAddress] = useState('');
 
-  // Authentication Check
-  useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      if (!user) {
-        window.location.href = '/login';
-      }
-    });
-    return () => unsubscribe();
-  }, []);
   const [pixKey, setPixKey] = useState('');
   const [pixPayload, setPixPayload] = useState('');
   
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const scannerRef = useRef<{ stop: () => Promise<void> } | null>(null);
 
   useEffect(() => {
     fetchProducts();
@@ -113,8 +126,7 @@ export default function PDV() {
     const matched = products.find(p => p.barcode === scannedCode);
     if (matched) {
       addToCart(matched);
-      const audio = new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3');
-      audio.play().catch(() => {});
+      playBeep();
     } else {
       alert(`Produto com código ${scannedCode} não encontrado.`);
     }
@@ -122,22 +134,25 @@ export default function PDV() {
 
   const startCameraScanner = () => {
     setIsScannerOpen(true);
-    setTimeout(() => {
-      const html5QrcodeScanner = new Html5Qrcode("reader");
-      scannerRef.current = html5QrcodeScanner;
-      html5QrcodeScanner.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 250, height: 250 } },
-        (decodedText) => {
-          handleScan(decodedText);
-          stopCameraScanner();
-        },
-        () => {}
-      ).catch(err => {
+    setTimeout(async () => {
+      try {
+        const { Html5Qrcode } = await import('html5-qrcode');
+        const html5QrcodeScanner = new Html5Qrcode("reader");
+        scannerRef.current = html5QrcodeScanner;
+        await html5QrcodeScanner.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 250, height: 250 } },
+          (decodedText) => {
+            handleScan(decodedText);
+            stopCameraScanner();
+          },
+          () => {}
+        );
+      } catch (err) {
         console.error("Erro ao iniciar câmera:", err);
         alert("Não foi possível acessar a câmera.");
         setIsScannerOpen(false);
-      });
+      }
     }, 300);
   };
 
@@ -184,7 +199,7 @@ export default function PDV() {
     setCart(prev => prev.filter(item => item.product.id !== id));
   };
 
-  const subtotal = cart.reduce((sum, item) => sum + (item.product.price * item.quantity), 0);
+  const subtotal = cart.reduce((sum, item) => sum + (getEffectivePrice(item.product) * item.quantity), 0);
   const discountVal = parseFloat(discount) || 0;
   const total = Math.max(0, subtotal - discountVal);
 
@@ -246,10 +261,18 @@ export default function PDV() {
         }
       }
 
-      // Registrar Venda
+      // Registrar Venda (com preço promocional e custo corretos)
       await addDoc(collection(db, "sales"), {
         date: new Date().toISOString(),
-        items: cart.map(item => ({ id: item.product.id, name: item.product.name, price: item.product.price, quantity: item.quantity })),
+        items: cart.map(item => ({
+          id: item.product.id,
+          name: item.product.name,
+          price: getEffectivePrice(item.product),
+          cost: Number(item.product.cost) || 0,
+          quantity: item.quantity
+        })),
+        subtotal: subtotal,
+        discount: discountVal,
         total: total,
         amountPaid: amountPaid,
         method: paymentMethod,
@@ -261,11 +284,13 @@ export default function PDV() {
         customerAddress: customerAddress
       });
 
-      // Baixa no Estoque
+      // Baixa atômica no Estoque via writeBatch
+      const batch = writeBatch(db);
       for (const item of cart) {
         const productRef = doc(db, "products", item.product.id);
-        await updateDoc(productRef, { stock: increment(-item.quantity) });
+        batch.update(productRef, { stock: increment(-item.quantity) });
       }
+      await batch.commit();
 
       if (paymentMethod === 'A Prazo') {
         alert(`Venda A Prazo (Crediário) registrada com sucesso! Dívida do cliente: R$ ${debt.toFixed(2)}.`);
@@ -273,7 +298,8 @@ export default function PDV() {
 
     } catch (e) {
       console.error("Erro ao registrar venda:", e);
-      alert("Erro ao registrar venda no banco de dados.");
+      alert("Erro ao registrar venda no banco de dados. Nenhuma alteração foi concluída.");
+      return;
     }
 
     await shareReceiptToWhatsApp('receipt-container', customerName || 'Cliente');
@@ -371,7 +397,7 @@ export default function PDV() {
             {filteredProducts.map(product => (
               <div key={product.id} onClick={() => addToCart(product)} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 15px', borderBottom: '1px solid #eee', cursor: 'pointer' }}>
                 <span>{product.name}</span>
-                <span style={{ fontWeight: 'bold', color: 'var(--color-gold-dark)' }}>R$ {product.price.toFixed(2)}</span>
+                <span style={{ fontWeight: 'bold', color: 'var(--color-gold-dark)' }}>R$ {getEffectivePrice(product).toFixed(2)}</span>
               </div>
             ))}
           </div>
@@ -398,7 +424,7 @@ export default function PDV() {
                 />
                 <div style={{ flex: 1, marginLeft: '12px' }}>
                   <h4 style={{ margin: '0 0 4px 0', fontSize: '0.95rem' }}>{item.product.name}</h4>
-                  <p style={{ margin: 0, fontWeight: 'bold', color: 'var(--color-gold-dark)' }}>R$ {(item.product.price * item.quantity).toFixed(2)}</p>
+                  <p style={{ margin: 0, fontWeight: 'bold', color: 'var(--color-gold-dark)' }}>R$ {(getEffectivePrice(item.product) * item.quantity).toFixed(2)}</p>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', background: '#f5f5f5', borderRadius: '20px', padding: '2px' }}>
                   <button onClick={() => updateQuantity(item.product.id, -1)} style={qtyBtnStyle}><Minus size={16} /></button>
@@ -481,13 +507,16 @@ export default function PDV() {
       {/* Hidden Receipt Element for HTML2Canvas */}
       <Receipt 
         customerName={customerName} 
-        items={cart.map(item => ({
-          id: item.product.id,
-          description: item.product.name,
-          quantity: item.quantity,
-          unitPrice: item.product.price,
-          totalPrice: item.product.price * item.quantity
-        }))} 
+        items={cart.map(item => {
+          const unit = getEffectivePrice(item.product);
+          return {
+            id: item.product.id,
+            description: item.product.name,
+            quantity: item.quantity,
+            unitPrice: unit,
+            totalPrice: unit * item.quantity
+          };
+        })} 
         date={new Date().toLocaleDateString('pt-BR')} 
         paymentMethod={paymentMethod}
         installments={installments}

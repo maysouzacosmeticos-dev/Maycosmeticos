@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /pdv
+Disallow: /login
+Disallow: /api/
+
+Sitemap: https://maycosmeticos.vercel.app/sitemap.xml
